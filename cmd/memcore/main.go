@@ -20,10 +20,75 @@ import (
 
 	"github.com/fakhrulfaiz/agent-memory/internal/api"
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
 	mcpserver "github.com/fakhrulfaiz/agent-memory/internal/mcp"
+	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
 	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/agent-memory/internal/vector"
+	"github.com/fakhrulfaiz/agent-memory/internal/vector/embedded"
+	"github.com/fakhrulfaiz/agent-memory/internal/vector/qdrant"
 )
+
+type vectorFlags struct {
+	embedder   string
+	embedURL   string
+	embedModel string
+	embedKey   string
+	backend    string
+	qdrantURL  string
+	qdrantKey  string
+	qdrantCol  string
+}
+
+func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
+	vf := &vectorFlags{}
+	fs.StringVar(&vf.embedder, "embedder", envOr("MEMCORE_EMBEDDER", "none"), "Embedder: none | openai | ollama")
+	fs.StringVar(&vf.embedURL, "embed-url", os.Getenv("MEMCORE_EMBED_URL"), "Embedder base URL")
+	fs.StringVar(&vf.embedModel, "embed-model", os.Getenv("MEMCORE_EMBED_MODEL"), "Embedding model name")
+	fs.StringVar(&vf.embedKey, "embed-key", os.Getenv("MEMCORE_EMBED_API_KEY"), "Embedder API key")
+	fs.StringVar(&vf.backend, "vector", envOr("MEMCORE_VECTOR", "embedded"), "Vector store: embedded | qdrant")
+	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMCORE_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
+	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMCORE_QDRANT_API_KEY"), "Qdrant API key")
+	fs.StringVar(&vf.qdrantCol, "qdrant-collection", envOr("MEMCORE_QDRANT_COLLECTION", "memcore_memories"), "Qdrant collection name")
+	return vf
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func buildVectorStack(db *sqlite.DB, vf *vectorFlags) (embedder.Embedder, vector.Store, error) {
+	var emb embedder.Embedder
+	switch strings.ToLower(strings.TrimSpace(vf.embedder)) {
+	case "", "none":
+		return nil, nil, nil
+	case "openai":
+		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0)
+	case "ollama":
+		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0)
+	default:
+		return nil, nil, fmt.Errorf("unknown embedder %q (use none, openai, or ollama)", vf.embedder)
+	}
+
+	var vs vector.Store
+	var err error
+	switch strings.ToLower(strings.TrimSpace(vf.backend)) {
+	case "", "embedded":
+		vs, err = embedded.New(db.SQL())
+	case "qdrant":
+		vs = qdrant.New(vf.qdrantURL, vf.qdrantKey, vf.qdrantCol)
+	default:
+		return nil, nil, fmt.Errorf("unknown vector store %q (use embedded or qdrant)", vf.backend)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return emb, vs, nil
+}
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -65,6 +130,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runBlock(ctx, rest, stdout)
 	case "graph":
 		return runGraph(ctx, rest, stdout)
+	case "reindex":
+		return runReindex(ctx, rest, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -84,7 +151,8 @@ Commands:
   recall   Hybrid recall (BM25 + Graph PPR -> RRF -> Ebbinghaus decay)
   forget   Soft-expire a memory by ID
   block    Manage pinned Working Blocks (get | set | list)
-  graph    Manage bi-temporal knowledge graph (link | query)`)
+  graph    Manage bi-temporal knowledge graph (link | query)
+  reindex  Re-embed all active memories into the configured vector store`)
 }
 
 func runServe(ctx context.Context, args []string, stdout io.Writer) error {
@@ -92,6 +160,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
 	apiKey := fs.String("api-key", os.Getenv("MEMCORE_API_KEY"), "Optional Bearer API key for /v1/* and /mcp")
+	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -102,14 +171,37 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer db.Close()
 
-	eng := retrieval.NewEngine(db)
-	mcpSrv := mcpserver.NewServer(db, eng)
+	emb, vs, err := buildVectorStack(db, vf)
+	if err != nil {
+		return err
+	}
+	if vs != nil {
+		defer vs.Close()
+	}
+
+	eng := retrieval.NewEngine(db).WithVector(emb, vs)
+	worker := pipeline.NewWorker(db, emb, vs)
+	worker.Start(ctx)
+	defer worker.Stop()
+
+	mcpSrv := mcpserver.NewServerWithWorker(db, eng, worker)
 	// Stateless mode avoids leaking idle Streamable HTTP sessions since memcore sends no server-initiated requests.
 	mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, &mcp.StreamableHTTPOptions{Stateless: true})
 
+	var embInfo *embedder.Info
+	vecBackend := "none"
+	if emb != nil && vs != nil {
+		info := emb.Info()
+		embInfo = &info
+		vecBackend = vs.BackendName()
+	}
+
 	handler := api.NewHandler(db, eng, api.Options{
-		APIKey:     *apiKey,
-		MCPHandler: mcpHTTP,
+		APIKey:        *apiKey,
+		MCPHandler:    mcpHTTP,
+		Worker:        worker,
+		EmbedderInfo:  embInfo,
+		VectorBackend: vecBackend,
 	})
 
 	srv := &http.Server{
@@ -140,6 +232,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 func runMCP(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -150,8 +243,52 @@ func runMCP(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 
-	srv := mcpserver.NewServer(db, retrieval.NewEngine(db))
+	emb, vs, err := buildVectorStack(db, vf)
+	if err != nil {
+		return err
+	}
+	if vs != nil {
+		defer vs.Close()
+	}
+	eng := retrieval.NewEngine(db).WithVector(emb, vs)
+	worker := pipeline.NewWorker(db, emb, vs)
+	worker.Start(ctx)
+	defer worker.Stop()
+
+	srv := mcpserver.NewServerWithWorker(db, eng, worker)
 	return srv.Run(ctx, &mcp.StdioTransport{})
+}
+
+func runReindex(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("reindex", flag.ContinueOnError)
+	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+	vf := bindVectorFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	db, err := sqlite.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	emb, vs, err := buildVectorStack(db, vf)
+	if err != nil {
+		return err
+	}
+	if emb == nil || vs == nil {
+		return errors.New("reindex requires --embedder (openai or ollama)")
+	}
+	defer vs.Close()
+
+	n, err := pipeline.NewWorker(db, emb, vs).ReindexAll(ctx)
+	if err != nil {
+		return err
+	}
+	info := emb.Info()
+	fmt.Fprintf(stdout, "reindexed %d memories (%s/%s %d-dim -> %s)\n", n, info.Provider, info.Model, info.Dim, vs.BackendName())
+	return nil
 }
 
 func runAdd(ctx context.Context, args []string, stdout io.Writer) error {

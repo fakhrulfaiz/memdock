@@ -79,6 +79,22 @@ type addMemoryReq struct {
 	SupersedesID string            `json:"supersedes_id"`
 }
 
+func (s *server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	tier := "tier0"
+	if s.opts.Worker != nil && s.opts.Worker.Enabled() {
+		tier = "tier1_vector"
+	}
+	vecBackend := s.opts.VectorBackend
+	if vecBackend == "" {
+		vecBackend = "none"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tier":           tier,
+		"vector_backend": vecBackend,
+		"embedder":       s.opts.EmbedderInfo,
+	})
+}
+
 func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 	var req addMemoryReq
 	if err := decodeJSON(w, r, &req, false); err != nil {
@@ -101,6 +117,12 @@ func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !dedup {
+		if s.opts.Worker != nil {
+			s.opts.Worker.EnqueueEmbed(mem)
+			if req.SupersedesID != "" {
+				s.opts.Worker.EnqueueDelete(req.SupersedesID)
+			}
+		}
 		if b, err := json.Marshal(map[string]any{"event": "memory.added", "id": mem.ID, "namespace": mem.Scope.Namespace}); err == nil {
 			s.hub.publish(b)
 		}
@@ -141,6 +163,9 @@ func (s *server) handleForgetMemory(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.ForgetMemory(r.Context(), id, actor); err != nil {
 		writeDomainError(w, err)
 		return
+	}
+	if s.opts.Worker != nil {
+		s.opts.Worker.EnqueueDelete(id)
 	}
 	if b, err := json.Marshal(map[string]any{"event": "memory.forgotten", "id": id}); err == nil {
 		s.hub.publish(b)

@@ -10,12 +10,18 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
 )
 
 // NewServer constructs an MCP server with memcore's compact tools registered.
-// It can be served over stdio (&mcp.StdioTransport{}) or Streamable HTTP (mcp.NewStreamableHTTPHandler).
+// Pass an optional pipeline.Worker via NewServerWithWorker to enable async embedding on writes.
 func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
+	return NewServerWithWorker(store, engine, nil)
+}
+
+// NewServerWithWorker constructs an MCP server wired to an optional async embedding worker.
+func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *pipeline.Worker) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "memcore",
 		Version: "0.1.0",
@@ -55,6 +61,12 @@ func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
 		}, in.SupersedesID)
 		if err != nil {
 			return nil, rememberOut{}, err
+		}
+		if !dedup && worker != nil {
+			worker.EnqueueEmbed(mem)
+			if in.SupersedesID != "" {
+				worker.EnqueueDelete(in.SupersedesID)
+			}
 		}
 		return nil, rememberOut{
 			ID:           mem.ID,
@@ -126,6 +138,9 @@ func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in forgetIn) (*mcp.CallToolResult, forgetOut, error) {
 		if err := store.ForgetMemory(ctx, in.ID, in.Actor); err != nil {
 			return nil, forgetOut{}, err
+		}
+		if worker != nil {
+			worker.EnqueueDelete(in.ID)
 		}
 		return nil, forgetOut{Forgotten: in.ID}, nil
 	})

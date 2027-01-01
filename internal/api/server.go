@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
 	"github.com/fakhrulfaiz/agent-memory/internal/ui"
 )
@@ -18,6 +20,11 @@ type Options struct {
 	APIKey string
 	// MCPHandler, when non-nil, is mounted at /mcp (Streamable HTTP MCP).
 	MCPHandler http.Handler
+	// Worker, when non-nil, asynchronously embeds new memories and deletes forgotten vectors.
+	Worker *pipeline.Worker
+	// EmbedderInfo and VectorBackend are surfaced at GET /v1/status for the Inspector UI.
+	EmbedderInfo  *embedder.Info
+	VectorBackend string
 }
 
 type sseHub struct {
@@ -85,6 +92,7 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 
 	// Native REST API (/v1/*)
 	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("GET /v1/status", s.handleStatus)
 	apiMux.HandleFunc("POST /v1/memories", s.handleAddMemory)
 	apiMux.HandleFunc("GET /v1/memories", s.handleListMemories)
 	apiMux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
