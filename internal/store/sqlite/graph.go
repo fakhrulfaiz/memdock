@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -26,9 +27,15 @@ func (db *DB) UpsertEntity(ctx context.Context, e domain.Entity) (domain.Entity,
 	}
 
 	now := time.Now().UTC()
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Entity{}, fmt.Errorf("begin upsert entity: %w", err)
+	}
+	defer tx.Rollback()
+
 	var existing domain.Entity
 	var created, updated string
-	err := db.sql.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT id, namespace, name, entity_type, summary, created_at, updated_at FROM entities WHERE namespace = ? AND name = ?`,
 		e.Namespace, e.Name,
 	).Scan(&existing.ID, &existing.Namespace, &existing.Name, &existing.Type, &existing.Summary, &created, &updated)
@@ -42,11 +49,14 @@ func (db *DB) UpsertEntity(ctx context.Context, e domain.Entity) (domain.Entity,
 		if e.Summary != "" {
 			newSummary = e.Summary
 		}
-		if _, err := db.sql.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE entities SET entity_type = ?, summary = ?, updated_at = ? WHERE id = ?`,
 			newType, newSummary, formatTime(now), existing.ID,
 		); err != nil {
 			return domain.Entity{}, fmt.Errorf("update entity: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return domain.Entity{}, err
 		}
 		existing.Type = newType
 		existing.Summary = newSummary
@@ -63,11 +73,14 @@ func (db *DB) UpsertEntity(ctx context.Context, e domain.Entity) (domain.Entity,
 	}
 	e.CreatedAt = now
 	e.UpdatedAt = now
-	if _, err := db.sql.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO entities (id, namespace, name, entity_type, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Namespace, e.Name, e.Type, e.Summary, formatTime(now), formatTime(now),
 	); err != nil {
 		return domain.Entity{}, fmt.Errorf("insert entity: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Entity{}, err
 	}
 	return e, nil
 }
@@ -82,8 +95,28 @@ func (db *DB) AddEdge(ctx context.Context, edge domain.Edge) (domain.Edge, error
 	if edge.SourceEntityID == "" || edge.TargetEntityID == "" || edge.Relation == "" {
 		return domain.Edge{}, fmt.Errorf("%w: source_entity_id, target_entity_id, and relation are required", domain.ErrInvalidInput)
 	}
-	if edge.Weight <= 0 {
+	if edge.Weight <= 0 || math.IsNaN(edge.Weight) || math.IsInf(edge.Weight, 0) {
 		edge.Weight = 1.0
+	}
+	// Verify both endpoint entities (and optional backing memory) belong to edge.Namespace.
+	var srcNS, dstNS string
+	if err := db.sql.QueryRowContext(ctx, `SELECT namespace FROM entities WHERE id = ?`, edge.SourceEntityID).Scan(&srcNS); err != nil {
+		return domain.Edge{}, fmt.Errorf("%w: source entity %q", domain.ErrNotFound, edge.SourceEntityID)
+	}
+	if err := db.sql.QueryRowContext(ctx, `SELECT namespace FROM entities WHERE id = ?`, edge.TargetEntityID).Scan(&dstNS); err != nil {
+		return domain.Edge{}, fmt.Errorf("%w: target entity %q", domain.ErrNotFound, edge.TargetEntityID)
+	}
+	if srcNS != edge.Namespace || dstNS != edge.Namespace {
+		return domain.Edge{}, fmt.Errorf("%w: cross-namespace edge not allowed", domain.ErrInvalidInput)
+	}
+	if edge.SourceMemoryID != "" {
+		var memNS string
+		if err := db.sql.QueryRowContext(ctx, `SELECT namespace FROM memories WHERE id = ?`, edge.SourceMemoryID).Scan(&memNS); err != nil {
+			return domain.Edge{}, fmt.Errorf("%w: source memory %q", domain.ErrNotFound, edge.SourceMemoryID)
+		}
+		if memNS != edge.Namespace {
+			return domain.Edge{}, fmt.Errorf("%w: source_memory_id belongs to different namespace", domain.ErrInvalidInput)
+		}
 	}
 	now := time.Now().UTC()
 	if edge.ValidFrom.IsZero() {
@@ -160,6 +193,7 @@ func (db *DB) QueryGraph(ctx context.Context, namespace string, asOf *time.Time)
 	if err := entRows.Err(); err != nil {
 		return nil, nil, err
 	}
+	_ = entRows.Close()
 
 	var (
 		edgeRows *sql.Rows
@@ -226,13 +260,22 @@ func (db *DB) FindEntitiesByQuery(ctx context.Context, namespace, query string, 
 
 	var conds []string
 	args := []any{namespace}
+	seen := make(map[string]struct{})
 	for _, tok := range rawTokens {
 		clean := strings.Trim(tok, `.,!?;:"'()[]{}`)
 		if len(clean) < 2 {
 			continue
 		}
-		conds = append(conds, "LOWER(name) LIKE ?")
-		args = append(args, "%"+clean+"%")
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(clean)
+		conds = append(conds, `LOWER(name) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escaped+"%")
+		if len(conds) >= 24 {
+			break
+		}
 	}
 	if len(conds) == 0 {
 		return nil, nil

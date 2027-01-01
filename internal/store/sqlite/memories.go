@@ -24,8 +24,12 @@ func contentHash(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Fixed-width UTC layout so SQLite TEXT comparisons (<, <=, >, ORDER BY) match chronological order
+// even when fractional seconds are zero (unlike RFC3339Nano where '.' < 'Z' breaks same-second comparisons).
+const fixedTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
 func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(fixedTimeLayout)
 }
 
 func formatNullTime(t *time.Time) sql.NullString {
@@ -65,13 +69,13 @@ func (db *DB) AddMemory(ctx context.Context, m domain.Memory, supersedesID strin
 	if m.SourceType == "" {
 		m.SourceType = "explicit"
 	}
-	if m.Importance <= 0 || m.Importance > 1 {
+	if m.Importance <= 0 || m.Importance > 1 || math.IsNaN(m.Importance) || math.IsInf(m.Importance, 0) {
 		m.Importance = 0.5
 	}
-	if m.Confidence <= 0 || m.Confidence > 1 {
+	if m.Confidence <= 0 || m.Confidence > 1 || math.IsNaN(m.Confidence) || math.IsInf(m.Confidence, 0) {
 		m.Confidence = 1.0
 	}
-	if m.Stability <= 0 {
+	if m.Stability <= 0 || math.IsNaN(m.Stability) || math.IsInf(m.Stability, 0) {
 		m.Stability = 7.0
 	}
 
@@ -141,25 +145,30 @@ func (db *DB) AddMemory(ctx context.Context, m domain.Memory, supersedesID strin
 	}
 
 	if supersedesID != "" {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE memories SET valid_to = ?, expired_at = ? WHERE id = ? AND expired_at IS NULL`,
+		// Enforce same-namespace & scope isolation when superseding an older memory.
+		res, err := tx.ExecContext(ctx, `
+			UPDATE memories SET valid_to = ?, expired_at = ?
+			WHERE id = ? AND namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ?
+			  AND expired_at IS NULL`,
 			formatTime(now), formatTime(now), supersedesID,
+			m.Scope.Namespace, m.Scope.User, m.Scope.Project, m.Scope.Agent,
 		)
 		if err != nil {
 			return domain.Memory{}, false, fmt.Errorf("supersede old memory: %w", err)
 		}
-		if rows, _ := res.RowsAffected(); rows > 0 {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM memories_fts WHERE memory_id = ?`, supersedesID)
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO memory_links (id, from_memory_id, to_memory_id, relation, weight, created_at)
-				VALUES (?, ?, ?, 'supersedes', 1.0, ?)`,
-				newID("lnk"), m.ID, supersedesID, formatTime(now),
-			); err != nil {
-				return domain.Memory{}, false, fmt.Errorf("insert supersede link: %w", err)
-			}
-			if err := recordEventTx(ctx, tx, supersedesID, "SUPERSEDE", m.Scope.Agent, map[string]string{"superseded_by": m.ID}, now); err != nil {
-				return domain.Memory{}, false, err
-			}
+		rows, _ := res.RowsAffected()
+		if rows == 0 {
+			return domain.Memory{}, false, fmt.Errorf("%w: supersedes_id %q not found in scope", domain.ErrNotFound, supersedesID)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO memory_links (id, from_memory_id, to_memory_id, relation, weight, created_at)
+			VALUES (?, ?, ?, 'supersedes', 1.0, ?)`,
+			newID("lnk"), m.ID, supersedesID, formatTime(now),
+		); err != nil {
+			return domain.Memory{}, false, fmt.Errorf("insert supersede link: %w", err)
+		}
+		if err := recordEventTx(ctx, tx, supersedesID, "SUPERSEDE", m.Scope.Agent, map[string]string{"superseded_by": m.ID}, now); err != nil {
+			return domain.Memory{}, false, err
 		}
 	}
 
@@ -308,37 +317,35 @@ func (db *DB) ForgetMemory(ctx context.Context, id, actor string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM memories_fts WHERE memory_id = ?`, id); err != nil {
-		return fmt.Errorf("delete memories_fts: %w", err)
-	}
+	// Keep memories_fts row for historical as_of time-travel queries; current searches filter m.expired_at IS NULL.
 	if err := recordEventTx(ctx, tx, id, "EXPIRE", actor, map[string]string{"reason": "forget"}, now); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// ReinforceMemory bumps access_count, updates last_accessed_at, and lengthens Ebbinghaus stability.
+// ReinforceMemory atomically bumps access_count, updates last_accessed_at, and lengthens Ebbinghaus stability.
 func (db *DB) ReinforceMemory(ctx context.Context, id string) error {
 	now := time.Now().UTC()
-	var stability float64
-	err := db.sql.QueryRowContext(ctx, `SELECT stability FROM memories WHERE id = ? AND expired_at IS NULL`, id).Scan(&stability)
-	if errors.Is(err, sql.ErrNoRows) {
+	res, err := db.sql.ExecContext(ctx, `
+		UPDATE memories
+		SET access_count = access_count + 1,
+		    last_accessed_at = ?,
+		    stability = MIN(365.0, MAX(1.0, stability) * 1.25)
+		WHERE id = ? AND expired_at IS NULL`,
+		formatTime(now), id,
+	)
+	if err != nil {
+		return fmt.Errorf("reinforce memory: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
-	if err != nil {
-		return fmt.Errorf("select stability: %w", err)
-	}
-	// Each recall reinforces half-life by 1.25x up to 365 days.
-	nextStability := math.Min(365.0, math.Max(1.0, stability)*1.25)
-	_, err = db.sql.ExecContext(ctx,
-		`UPDATE memories SET access_count = access_count + 1, last_accessed_at = ?, stability = ? WHERE id = ?`,
-		formatTime(now), nextStability, id,
-	)
-	return err
+	return nil
 }
 
-// SearchMemoriesFTS runs an FTS5 BM25 lexical search strictly scoped to scope.Namespace (and optional user/project/agent).
-func (db *DB) SearchMemoriesFTS(ctx context.Context, scope domain.Scope, ftsQuery string, limit int) ([]domain.LexicalHit, error) {
+// SearchMemoriesFTS runs an FTS5 BM25 lexical search strictly scoped to scope.Namespace (and optional user/project/agent/type).
+func (db *DB) SearchMemoriesFTS(ctx context.Context, scope domain.Scope, memType domain.MemoryType, ftsQuery string, includeExpired bool, limit int) ([]domain.LexicalHit, error) {
 	scope = scope.Normalize()
 	if strings.TrimSpace(ftsQuery) == "" {
 		return nil, nil
@@ -349,6 +356,9 @@ func (db *DB) SearchMemoriesFTS(ctx context.Context, scope domain.Scope, ftsQuer
 
 	var extra []string
 	args := []any{ftsQuery, scope.Namespace}
+	if !includeExpired {
+		extra = append(extra, "m.expired_at IS NULL")
+	}
 	if scope.User != "" {
 		extra = append(extra, "m.scope_user = ?")
 		args = append(args, scope.User)
@@ -360,6 +370,10 @@ func (db *DB) SearchMemoriesFTS(ctx context.Context, scope domain.Scope, ftsQuer
 	if scope.Agent != "" {
 		extra = append(extra, "m.scope_agent = ?")
 		args = append(args, scope.Agent)
+	}
+	if memType != "" {
+		extra = append(extra, "m.mem_type = ?")
+		args = append(args, string(memType))
 	}
 	extraSQL := ""
 	if len(extra) > 0 {
@@ -373,7 +387,6 @@ func (db *DB) SearchMemoriesFTS(ctx context.Context, scope domain.Scope, ftsQuer
 		JOIN memories m ON m.id = f.memory_id
 		WHERE memories_fts MATCH ?
 		  AND f.namespace = ?
-		  AND m.expired_at IS NULL
 		  %s
 		ORDER BY score ASC
 		LIMIT ?`, extraSQL)

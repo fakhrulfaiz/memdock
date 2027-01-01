@@ -42,5 +42,8 @@ func SanitizeFTSQuery(raw string) string {
 	if len(tokens) == 0 {
 		return ""
 	}
+	if len(tokens) > 32 {
+		tokens = tokens[:32]
+	}
 	return strings.Join(tokens, " OR ")
 }

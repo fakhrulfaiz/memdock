@@ -4,12 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 )
+
+const maxJSONBodyBytes = 1 << 20 // 1 MiB
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if allowEmpty && errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -68,7 +81,7 @@ type addMemoryReq struct {
 
 func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 	var req addMemoryReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -137,7 +150,7 @@ func (s *server) handleForgetMemory(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleRecall(w http.ResponseWriter, r *http.Request) {
 	var q domain.RecallQuery
-	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+	if err := decodeJSON(w, r, &q, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -182,12 +195,22 @@ type setBlockReq struct {
 
 func (s *server) handleSetBlock(w http.ResponseWriter, r *http.Request) {
 	var req setBlockReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	qScope := scopeFromQuery(r)
 	if req.Scope.Namespace == "" {
-		req.Scope = scopeFromQuery(r)
+		req.Scope.Namespace = qScope.Namespace
+	}
+	if req.Scope.User == "" {
+		req.Scope.User = qScope.User
+	}
+	if req.Scope.Project == "" {
+		req.Scope.Project = qScope.Project
+	}
+	if req.Scope.Agent == "" {
+		req.Scope.Agent = qScope.Agent
 	}
 	b, err := s.store.SetBlock(r.Context(), req.Scope, r.PathValue("label"), req.Content, req.MaxChars, req.ExpectedVersion)
 	if err != nil {
@@ -220,8 +243,12 @@ type graphLinkReq struct {
 
 func (s *server) handleGraphLink(w http.ResponseWriter, r *http.Request) {
 	var req graphLinkReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(req.Source) == "" || strings.TrimSpace(req.Target) == "" || strings.TrimSpace(req.Relation) == "" {
+		writeError(w, http.StatusBadRequest, "source, target, and relation are required")
 		return
 	}
 	if req.Namespace == "" {
@@ -261,7 +288,10 @@ func (s *server) handleExpireEdge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ValidTo *time.Time `json:"valid_to"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := decodeJSON(w, r, &body, true); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
 	vt := time.Now().UTC()
 	if body.ValidTo != nil {
 		vt = *body.ValidTo
@@ -326,7 +356,9 @@ func (s *server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	ch := s.hub.subscribe()
 	defer s.hub.unsubscribe(ch)
 
-	fmt.Fprintf(w, "event: ready\ndata: {}\n\n")
+	if _, err := fmt.Fprintf(w, "event: ready\ndata: {}\n\n"); err != nil {
+		return
+	}
 	flusher.Flush()
 
 	for {
@@ -334,7 +366,9 @@ func (s *server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case msg := <-ch:
-			fmt.Fprintf(w, "data: %s\n\n", msg)
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

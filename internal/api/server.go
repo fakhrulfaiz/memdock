@@ -108,7 +108,9 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("POST /v1/mem0/memories", s.handleMem0Add)
 	apiMux.HandleFunc("POST /v1/mem0/memories/search", s.handleMem0Search)
 
-	mux.Handle("/v1/", s.authMiddleware(apiMux))
+	// Cross-origin protection (Go stdlib) prevents browser CSRF / simple-POST poisoning on localhost.
+	csrf := http.NewCrossOriginProtection()
+	mux.Handle("/v1/", csrf.Handler(s.authMiddleware(apiMux)))
 
 	if opts.MCPHandler != nil {
 		mux.Handle("/mcp", s.authMiddleware(opts.MCPHandler))

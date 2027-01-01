@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -23,7 +22,7 @@ type mem0AddReq struct {
 // handleMem0Add provides a thin Mem0-compatible write shim (/v1/mem0/memories).
 func (s *server) handleMem0Add(w http.ResponseWriter, r *http.Request) {
 	var req mem0AddReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -77,7 +76,7 @@ type mem0SearchReq struct {
 // handleMem0Search provides a thin Mem0-compatible search shim (/v1/mem0/memories/search).
 func (s *server) handleMem0Search(w http.ResponseWriter, r *http.Request) {
 	var req mem0SearchReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}

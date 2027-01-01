@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -115,9 +116,35 @@ func TestNamespaceIsolation(t *testing.T) {
 		t.Fatalf("expected 1 work memory, got %+v err=%v", list, err)
 	}
 
-	hits, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "work"}, `"kubernetes"`, 10)
+	hits, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "work"}, "", `"kubernetes"`, false, 10)
 	if err != nil || len(hits) != 1 || hits[0].MemoryID != list[0].ID {
 		t.Fatalf("expected 1 FTS hit in work namespace, got %+v err=%v", hits, err)
+	}
+}
+
+func TestCrossNamespaceSupersedeRejected(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	mA, _, err := db.AddMemory(ctx, domain.Memory{
+		Scope:   domain.Scope{Namespace: "nsA"},
+		Content: "Secret fact in A",
+	}, "")
+	if err != nil {
+		t.Fatalf("add nsA: %v", err)
+	}
+
+	_, _, err = db.AddMemory(ctx, domain.Memory{
+		Scope:   domain.Scope{Namespace: "nsB"},
+		Content: "Attempt cross-namespace supersede",
+	}, mA.ID)
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for cross-namespace supersede, got %v", err)
+	}
+
+	stillAlive, err := db.GetMemory(ctx, mA.ID)
+	if err != nil || stillAlive.ExpiredAt != nil {
+		t.Fatalf("nsA memory should remain active, got %+v err=%v", stillAlive, err)
 	}
 }
 
@@ -152,8 +179,8 @@ func TestForgetAndReinforce(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("expected forgotten memory hidden, got %+v err=%v", list, err)
 	}
-	hits, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "default"}, `"CGO_ENABLED"`, 10)
+	hits, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "default"}, "", `"CGO_ENABLED"`, false, 10)
 	if err != nil || len(hits) != 0 {
-		t.Fatalf("expected forgotten memory removed from FTS, got %+v err=%v", hits, err)
+		t.Fatalf("expected forgotten memory hidden from active FTS, got %+v err=%v", hits, err)
 	}
 }

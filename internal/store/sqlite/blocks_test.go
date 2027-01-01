@@ -44,6 +44,14 @@ func TestBlockMaxCharsEnforced(t *testing.T) {
 	if !errors.Is(err, domain.ErrBlockTooLarge) {
 		t.Fatalf("expected ErrBlockTooLarge, got %v", err)
 	}
+
+	// Creating with maxChars=20 then updating with maxChars=0 must preserve the 20-char cap.
+	if _, err := db.SetBlock(ctx, scope, "project_rules", "short rule", 20, 0); err != nil {
+		t.Fatalf("create small cap block: %v", err)
+	}
+	if _, err := db.SetBlock(ctx, scope, "project_rules", "this update exceeds twenty chars", 0, 1); !errors.Is(err, domain.ErrBlockTooLarge) {
+		t.Fatalf("expected preserved max_chars=20 to reject oversize update, got %v", err)
+	}
 }
 
 func TestBlockScopeIsolation(t *testing.T) {

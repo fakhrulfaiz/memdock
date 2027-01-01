@@ -34,16 +34,19 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	if q.Limit <= 0 {
 		q.Limit = 10
 	}
+	if q.Limit > 200 {
+		q.Limit = 200
+	}
 	candidateLimit := q.Limit * 3
 	if candidateLimit < 20 {
 		candidateLimit = 20
 	}
 
-	// 1. Lexical signal (SQLite FTS5 BM25)
+	// 1. Lexical signal (SQLite FTS5 BM25 — includes expired rows when q.AsOf != nil for time-travel recall)
 	ftsExpr := SanitizeFTSQuery(q.Query)
 	lexicalRank := make(map[string]int)
 	if ftsExpr != "" {
-		hits, err := e.store.SearchMemoriesFTS(ctx, q.Scope, ftsExpr, candidateLimit)
+		hits, err := e.store.SearchMemoriesFTS(ctx, q.Scope, q.Type, ftsExpr, q.AsOf != nil, candidateLimit)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search: %w", err)
 		}
@@ -70,7 +73,6 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		}
 		entityScores := graph.PersonalizedPageRank(edges, seeds, graph.DefaultPPROptions())
 
-		// Project entity PPR scores onto edges' source_memory_id.
 		for _, ed := range edges {
 			if ed.SourceMemoryID == "" {
 				continue
@@ -80,45 +82,22 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 				graphPPR[ed.SourceMemoryID] = score
 			}
 		}
-
-		// Rank graph-discovered memories descending by PPR score.
-		type gItem struct {
-			id    string
-			score float64
-		}
-		var ranked []gItem
-		for id, s := range graphPPR {
-			if s > 0 {
-				ranked = append(ranked, gItem{id: id, score: s})
-			}
-		}
-		sort.Slice(ranked, func(i, j int) bool {
-			if ranked[i].score != ranked[j].score {
-				return ranked[i].score > ranked[j].score
-			}
-			return ranked[i].id < ranked[j].id
-		})
-		for i, item := range ranked {
-			graphRank[item.id] = i + 1
-		}
 	}
 
-	// 3. Union candidate memory IDs and fuse via Reciprocal Rank Fusion + Decay.
-	candidates := make(map[string]struct{}, len(lexicalRank)+len(graphRank))
+	// 3. Load and filter all candidate memories BEFORE assigning graph ranks so excluded memories
+	//    never distort RRF ranks for valid hits.
+	candidateIDs := make(map[string]struct{}, len(lexicalRank)+len(graphPPR))
 	for id := range lexicalRank {
-		candidates[id] = struct{}{}
+		candidateIDs[id] = struct{}{}
 	}
-	for id := range graphRank {
-		candidates[id] = struct{}{}
-	}
-
-	now := e.now()
-	if q.AsOf != nil {
-		now = *q.AsOf
+	for id, s := range graphPPR {
+		if s > 0 {
+			candidateIDs[id] = struct{}{}
+		}
 	}
 
-	var results []domain.RecallResult
-	for id := range candidates {
+	eligible := make(map[string]domain.Memory, len(candidateIDs))
+	for id := range candidateIDs {
 		mem, err := e.store.GetMemory(ctx, id)
 		if errors.Is(err, domain.ErrNotFound) {
 			continue
@@ -126,7 +105,6 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		if err != nil {
 			return nil, fmt.Errorf("load candidate %s: %w", id, err)
 		}
-		// Enforce scope & expiration invariants even for graph-discovered memories.
 		if mem.Scope.Namespace != q.Scope.Namespace {
 			continue
 		}
@@ -154,7 +132,37 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 				continue
 			}
 		}
+		eligible[id] = mem
+	}
 
+	// Assign graph ranks strictly among eligible memories.
+	type gItem struct {
+		id    string
+		score float64
+	}
+	var rankedGraph []gItem
+	for id := range eligible {
+		if s := graphPPR[id]; s > 0 {
+			rankedGraph = append(rankedGraph, gItem{id: id, score: s})
+		}
+	}
+	sort.Slice(rankedGraph, func(i, j int) bool {
+		if rankedGraph[i].score != rankedGraph[j].score {
+			return rankedGraph[i].score > rankedGraph[j].score
+		}
+		return rankedGraph[i].id < rankedGraph[j].id
+	})
+	for i, item := range rankedGraph {
+		graphRank[item.id] = i + 1
+	}
+
+	now := e.now()
+	if q.AsOf != nil {
+		now = *q.AsOf
+	}
+
+	var results []domain.RecallResult
+	for id, mem := range eligible {
 		lr := lexicalRank[id]
 		gr := graphRank[id]
 		var rrf float64
@@ -193,8 +201,8 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		results = results[:q.Limit]
 	}
 
-	// Reinforce returned memories (Ebbinghaus spacing effect) when requested.
-	if q.Reinforce {
+	// Reinforce returned memories only on live queries (never mutate decay during historical as_of time-travel).
+	if q.Reinforce && q.AsOf == nil {
 		for _, r := range results {
 			_ = e.store.ReinforceMemory(ctx, r.Memory.ID)
 		}

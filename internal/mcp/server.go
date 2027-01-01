@@ -4,6 +4,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -206,6 +207,9 @@ func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
 		Name:        "graph_link",
 		Description: "Upsert two entities and connect them with a bi-temporal knowledge graph edge.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in graphLinkIn) (*mcp.CallToolResult, graphLinkOut, error) {
+		if strings.TrimSpace(in.Source) == "" || strings.TrimSpace(in.Target) == "" || strings.TrimSpace(in.Relation) == "" {
+			return nil, graphLinkOut{}, fmt.Errorf("%w: source, target, and relation are required", domain.ErrInvalidInput)
+		}
 		ns := in.Namespace
 		if ns == "" {
 			ns = "default"

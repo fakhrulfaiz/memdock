@@ -47,7 +47,7 @@ func TestSanitizeFTSQuery(t *testing.T) {
 		if sanitized == "" {
 			continue
 		}
-		if _, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "default"}, sanitized, 5); err != nil {
+		if _, err := db.SearchMemoriesFTS(ctx, domain.Scope{Namespace: "default"}, "", sanitized, false, 5); err != nil {
 			t.Fatalf("FTS5 failed for raw=%q sanitized=%q: %v", raw, sanitized, err)
 		}
 	}
@@ -141,5 +141,40 @@ func TestRecallNamespaceIsolation(t *testing.T) {
 	}
 	if len(res) != 1 || res[0].Memory.Scope.Namespace != "work" {
 		t.Fatalf("expected only work result, got %+v", res)
+	}
+}
+
+func TestRecallAsOfFindsSupersededLexically(t *testing.T) {
+	db, eng := openTestEngine(t)
+	ctx := context.Background()
+	scope := domain.Scope{Namespace: "default"}
+
+	t0 := time.Now().UTC().Add(-2 * time.Hour)
+	tMid := time.Now().UTC().Add(-1 * time.Hour)
+
+	oldMem, _, err := db.AddMemory(ctx, domain.Memory{
+		Scope:     scope,
+		Content:   "Primary database is MySQL",
+		ValidFrom: t0,
+	}, "")
+	if err != nil {
+		t.Fatalf("add old: %v", err)
+	}
+	if _, _, err := db.AddMemory(ctx, domain.Memory{
+		Scope:   scope,
+		Content: "Primary database is Postgres",
+	}, oldMem.ID); err != nil {
+		t.Fatalf("add new: %v", err)
+	}
+
+	// Historical recall as_of tMid must still find the superseded MySQL memory via FTS5.
+	hist, err := eng.Recall(ctx, domain.RecallQuery{
+		Query: "MySQL",
+		Scope: scope,
+		AsOf:  &tMid,
+		Limit: 5,
+	})
+	if err != nil || len(hist) != 1 || hist[0].Memory.ID != oldMem.ID {
+		t.Fatalf("expected historical as_of recall to find superseded MySQL memory, got %+v err=%v", hist, err)
 	}
 }

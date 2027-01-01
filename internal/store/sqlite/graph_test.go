@@ -70,4 +70,27 @@ func TestBiTemporalAsOfQueries(t *testing.T) {
 	if err != nil || len(edgesNow) != 1 || edgesNow[0].TargetEntityID != austin.ID {
 		t.Fatalf("current: expected Austin only, got %+v err=%v", edgesNow, err)
 	}
+
+	// Same-second fractional vs whole-second boundary (regression test for RFC3339Nano '.' < 'Z' bug).
+	tWhole := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	tFrac := time.Date(2026, 7, 1, 0, 0, 0, 500_000_000, time.UTC)
+	_, err = db.AddEdge(ctx, domain.Edge{
+		Namespace:      "default",
+		SourceEntityID: alice.ID,
+		TargetEntityID: nyc.ID,
+		Relation:       "visited",
+		ValidFrom:      tFrac,
+	})
+	if err != nil {
+		t.Fatalf("add fractional edge: %v", err)
+	}
+	_, edgesAtWhole, err := db.QueryGraph(ctx, "default", &tWhole)
+	if err != nil {
+		t.Fatalf("query at whole second: %v", err)
+	}
+	for _, ed := range edgesAtWhole {
+		if ed.Relation == "visited" {
+			t.Fatalf("edge starting at +0.5s must NOT be visible at +0.0s")
+		}
+	}
 }

@@ -14,7 +14,7 @@ type Store interface {
 	ListMemories(ctx context.Context, filter MemoryFilter) ([]Memory, error)
 	ForgetMemory(ctx context.Context, id, actor string) error
 	ReinforceMemory(ctx context.Context, id string) error
-	SearchMemoriesFTS(ctx context.Context, scope Scope, ftsQuery string, limit int) ([]LexicalHit, error)
+	SearchMemoriesFTS(ctx context.Context, scope Scope, memType MemoryType, ftsQuery string, includeExpired bool, limit int) ([]LexicalHit, error)
 	ListEvents(ctx context.Context, memoryID string, limit int) ([]MemoryEvent, error)
 
 	// Working Blocks

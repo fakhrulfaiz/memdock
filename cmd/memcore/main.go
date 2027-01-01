@@ -104,7 +104,8 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 
 	eng := retrieval.NewEngine(db)
 	mcpSrv := mcpserver.NewServer(db, eng)
-	mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, nil)
+	// Stateless mode avoids leaking idle Streamable HTTP sessions since memcore sends no server-initiated requests.
+	mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, &mcp.StreamableHTTPOptions{Stateless: true})
 
 	handler := api.NewHandler(db, eng, api.Options{
 		APIKey:     *apiKey,
@@ -223,6 +224,9 @@ func runRecall(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	if *asJSON {
+		if results == nil {
+			results = []domain.RecallResult{}
+		}
 		return json.NewEncoder(stdout).Encode(results)
 	}
 	for i, r := range results {

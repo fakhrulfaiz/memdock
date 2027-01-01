@@ -51,12 +51,6 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 	if label == "" {
 		return domain.WorkingBlock{}, fmt.Errorf("%w: label is required", domain.ErrInvalidInput)
 	}
-	if maxChars <= 0 {
-		maxChars = defaultBlockMaxChars
-	}
-	if len([]rune(content)) > maxChars {
-		return domain.WorkingBlock{}, fmt.Errorf("%w: %d > %d", domain.ErrBlockTooLarge, len([]rune(content)), maxChars)
-	}
 
 	now := time.Now().UTC()
 	tx, err := db.sql.BeginTx(ctx, nil)
@@ -81,12 +75,19 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 		if expectedVersion > 0 {
 			return domain.WorkingBlock{}, domain.ErrVersionConflict
 		}
+		effectiveMax := maxChars
+		if effectiveMax <= 0 {
+			effectiveMax = defaultBlockMaxChars
+		}
+		if len([]rune(content)) > effectiveMax {
+			return domain.WorkingBlock{}, fmt.Errorf("%w: %d > %d", domain.ErrBlockTooLarge, len([]rune(content)), effectiveMax)
+		}
 		b := domain.WorkingBlock{
 			ID:        newID("blk"),
 			Scope:     scope,
 			Label:     label,
 			Content:   content,
-			MaxChars:  maxChars,
+			MaxChars:  effectiveMax,
 			Version:   1,
 			UpdatedAt: now,
 		}
@@ -109,12 +110,20 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 		if expectedVersion > 0 && existingVersion != expectedVersion {
 			return domain.WorkingBlock{}, domain.ErrVersionConflict
 		}
+		// Preserve existing max_chars when caller omits it (maxChars <= 0).
+		effectiveMax := maxChars
+		if effectiveMax <= 0 {
+			effectiveMax = existingMax
+		}
+		if len([]rune(content)) > effectiveMax {
+			return domain.WorkingBlock{}, fmt.Errorf("%w: %d > %d", domain.ErrBlockTooLarge, len([]rune(content)), effectiveMax)
+		}
 		nextVersion := existingVersion + 1
 		res, err := tx.ExecContext(ctx, `
 			UPDATE working_blocks
 			SET content = ?, max_chars = ?, version = ?, updated_at = ?
 			WHERE id = ? AND version = ?`,
-			content, maxChars, nextVersion, formatTime(now), existingID, existingVersion,
+			content, effectiveMax, nextVersion, formatTime(now), existingID, existingVersion,
 		)
 		if err != nil {
 			return domain.WorkingBlock{}, fmt.Errorf("update block: %w", err)
@@ -130,7 +139,7 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 			Scope:     scope,
 			Label:     label,
 			Content:   content,
-			MaxChars:  maxChars,
+			MaxChars:  effectiveMax,
 			Version:   nextVersion,
 			UpdatedAt: now,
 		}, nil
