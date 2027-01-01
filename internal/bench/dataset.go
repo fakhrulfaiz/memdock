@@ -29,7 +29,7 @@ func embedMemories(ctx context.Context, emb embedder.Embedder, vs vector.Store, 
 	if emb == nil || vs == nil || len(mems) == 0 {
 		return nil
 	}
-	const batchSize = 32
+	const batchSize = 8
 	ensured := false
 	for start := 0; start < len(mems); start += batchSize {
 		end := start + batchSize
@@ -40,7 +40,11 @@ func embedMemories(ctx context.Context, emb embedder.Embedder, vs vector.Store, 
 		embInfo := emb.Info()
 		texts := make([]string, len(batch))
 		for i, m := range batch {
-			texts[i] = embedder.FormatDocumentFor(embInfo, m.Content)
+			txt := m.Content
+			if len(txt) > 1500 {
+				txt = txt[:1500]
+			}
+			texts[i] = embedder.FormatDocumentFor(embInfo, txt)
 		}
 		vecs, err := emb.Embed(ctx, texts)
 		if err != nil {
