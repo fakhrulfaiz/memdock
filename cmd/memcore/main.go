@@ -193,6 +193,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
 	apiKey := fs.String("api-key", os.Getenv("MEMCORE_API_KEY"), "Optional Bearer API key for /v1/* and /mcp")
+	kbRoot := fs.String("kb-root", os.Getenv("MEMCORE_KB_ROOT"), "Comma-separated allowed root directories for HTTP /v1/kb/index")
 	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -230,6 +231,13 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 		vecBackend = vs.BackendName()
 	}
 
+	var kbRoots []string
+	for _, r := range strings.Split(*kbRoot, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			kbRoots = append(kbRoots, r)
+		}
+	}
+
 	handler := api.NewHandler(db, eng, api.Options{
 		APIKey:        *apiKey,
 		MCPHandler:    mcpHTTP,
@@ -237,6 +245,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 		Embedder:      emb,
 		LLM:           llmClient,
 		VectorBackend: vecBackend,
+		KBRoots:       kbRoots,
 	})
 
 	srv := &http.Server{
@@ -329,6 +338,8 @@ func runReflect(ctx context.Context, args []string, stdout io.Writer) error {
 		defer vs.Close()
 	}
 	w := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
+	w.Start(ctx)
+	defer w.Stop()
 	insights, err := w.Reflect(ctx, domain.Scope{Namespace: *ns}, *limit)
 	if err != nil {
 		return err

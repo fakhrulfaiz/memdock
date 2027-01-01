@@ -160,8 +160,21 @@ func (s *server) handleReflect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	qScope := scopeFromQuery(r)
 	if req.Scope.Namespace == "" {
-		req.Scope = scopeFromQuery(r)
+		req.Scope.Namespace = qScope.Namespace
+	}
+	if req.Scope.User == "" {
+		req.Scope.User = qScope.User
+	}
+	if req.Scope.Project == "" {
+		req.Scope.Project = qScope.Project
+	}
+	if req.Scope.Agent == "" {
+		req.Scope.Agent = qScope.Agent
+	}
+	if req.Limit > 100 {
+		req.Limit = 100
 	}
 	insights, err := s.opts.Worker.Reflect(r.Context(), req.Scope, req.Limit)
 	if err != nil {

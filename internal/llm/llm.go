@@ -24,16 +24,23 @@ type Client interface {
 	Info() Info
 }
 
-// StripCodeFences removes optional ```json ... ``` markdown wrappers that some models emit.
+// StripCodeFences removes optional leading/trailing ```json ... ``` markdown wrappers without corrupting embedded backticks.
 func StripCodeFences(raw string) string {
 	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "```") {
-		if idx := strings.Index(s, "\n"); idx != -1 {
-			s = s[idx+1:]
+	if !strings.HasPrefix(s, "```") {
+		return s
+	}
+	s = strings.TrimPrefix(s, "```")
+	// Strip optional language tag (e.g. "json\n" or "JSON ")
+	if nl := strings.IndexByte(s, '\n'); nl != -1 {
+		first := strings.TrimSpace(s[:nl])
+		if first == "" || strings.EqualFold(first, "json") {
+			s = s[nl+1:]
 		}
-		if end := strings.LastIndex(s, "```"); end != -1 {
-			s = s[:end]
-		}
+	}
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "```") {
+		s = strings.TrimSuffix(s, "```")
 	}
 	return strings.TrimSpace(s)
 }

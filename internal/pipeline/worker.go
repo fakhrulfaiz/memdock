@@ -86,7 +86,11 @@ func (w *Worker) Start(_ context.Context) {
 	go func() {
 		defer w.wg.Done()
 		for j := range w.ch {
-			jobCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			timeout := 30 * time.Second
+			if j.kind == jobExtract {
+				timeout = 95 * time.Second // accommodates local Ollama 90s client timeout
+			}
+			jobCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			w.handle(jobCtx, j)
 			cancel()
 		}

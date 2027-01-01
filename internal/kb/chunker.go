@@ -9,9 +9,9 @@ import (
 
 const defaultMaxChunkChars = 900
 
-// ChunkDocument splits text into heading-aware chunks capped around maxChars while preserving
-// Markdown heading context on every chunk.
-func ChunkDocument(text string, maxChars int) []domain.KBChunk {
+// ChunkDocument splits text into heading-aware chunks capped around maxChars.
+// Set markdownHeadings=true only for Markdown files so '# ' comments in Python/YAML/TOML are preserved verbatim.
+func ChunkDocument(text string, maxChars int, markdownHeadings bool) []domain.KBChunk {
 	if maxChars <= 0 {
 		maxChars = defaultMaxChunkChars
 	}
@@ -20,6 +20,7 @@ func ChunkDocument(text string, maxChars int) []domain.KBChunk {
 	var chunks []domain.KBChunk
 	var heading string
 	var buf strings.Builder
+	inFence := false
 
 	flush := func() {
 		body := strings.TrimSpace(buf.String())
@@ -37,7 +38,10 @@ func ChunkDocument(text string, maxChars int) []domain.KBChunk {
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") && isMarkdownHeading(trimmed) {
+		if markdownHeadings && strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+		}
+		if markdownHeadings && !inFence && strings.HasPrefix(trimmed, "#") && isMarkdownHeading(trimmed) {
 			flush()
 			heading = strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
 			continue

@@ -86,6 +86,10 @@ func (w *Worker) ExtractEpisode(ctx context.Context, episode domain.Memory) (Ext
 	for _, e := range entities {
 		entName[e.ID] = e.Name
 	}
+	activeEdgeIDs := make(map[string]struct{}, len(edges))
+	for _, ed := range edges {
+		activeEdgeIDs[ed.ID] = struct{}{}
+	}
 
 	var prompt strings.Builder
 	prompt.WriteString("EPISODE:\n")
@@ -166,11 +170,6 @@ func (w *Worker) ExtractEpisode(ctx context.Context, episode domain.Memory) (Ext
 		if srcName == "" || dstName == "" || rel == "" {
 			continue
 		}
-		if oldEdgeID := strings.TrimSpace(ed.SupersedesEdgeID); oldEdgeID != "" {
-			if err := w.store.ExpireEdge(ctx, oldEdgeID, now); err == nil {
-				res.EdgesExpired++
-			}
-		}
 		src, err := w.store.UpsertEntity(ctx, domain.Entity{Namespace: scope.Namespace, Name: srcName, Type: ed.SourceType})
 		if err != nil {
 			continue
@@ -191,8 +190,19 @@ func (w *Worker) ExtractEpisode(ctx context.Context, episode domain.Memory) (Ext
 			FactText:       ed.FactText,
 			SourceMemoryID: backingMem,
 			ValidFrom:      now,
-		}); err == nil {
-			res.EdgesAdded++
+		}); err != nil {
+			continue
+		}
+		res.EdgesAdded++
+
+		// Guard against prompt-injected cross-namespace edge expiration: only expire edges
+		// present in the in-scope activeEdgeIDs set, and only after the replacement edge succeeds.
+		if oldEdgeID := strings.TrimSpace(ed.SupersedesEdgeID); oldEdgeID != "" {
+			if _, inScope := activeEdgeIDs[oldEdgeID]; inScope {
+				if err := w.store.ExpireEdge(ctx, oldEdgeID, now); err == nil {
+					res.EdgesExpired++
+				}
+			}
 		}
 	}
 

@@ -102,15 +102,49 @@ func (idx *Indexer) IndexPath(ctx context.Context, namespace, root string) (Inde
 	return stats, err
 }
 
+// IsWithinRoots resolves symlinks and reports whether target lies inside at least one allowed root.
+func IsWithinRoots(target string, roots []string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", false
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return "", false
+	}
+	for _, r := range roots {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		rr, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			continue
+		}
+		rr, err = filepath.Abs(rr)
+		if err != nil {
+			continue
+		}
+		if resolved == rr || strings.HasPrefix(resolved, rr+string(filepath.Separator)) {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
 func (idx *Indexer) indexOne(ctx context.Context, namespace, path string, stats IndexStats) (IndexStats, error) {
+	if strings.HasPrefix(filepath.Base(path), ".") {
+		stats.Skipped++
+		return stats, nil
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	mime, ok := allowedExts[ext]
 	if !ok {
 		stats.Skipped++
 		return stats, nil
 	}
-	fi, err := os.Stat(path)
-	if err != nil || fi.Size() > maxFileBytes || fi.Size() == 0 {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxFileBytes || fi.Size() == 0 {
 		stats.Skipped++
 		return stats, nil
 	}
@@ -122,7 +156,7 @@ func (idx *Indexer) indexOne(ctx context.Context, namespace, path string, stats 
 
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:])
-	chunks := ChunkDocument(string(raw), defaultMaxChunkChars)
+	chunks := ChunkDocument(string(raw), defaultMaxChunkChars, ext == ".md")
 	if len(chunks) == 0 {
 		stats.Skipped++
 		return stats, nil

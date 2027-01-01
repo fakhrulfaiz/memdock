@@ -37,10 +37,19 @@ func (s *server) handleIndexKB(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
+	if len(s.opts.KBRoots) == 0 {
+		writeError(w, http.StatusForbidden, "HTTP KB indexing is disabled; start memcore serve with --kb-root <dir> or use 'memcore kb index'")
+		return
+	}
+	safePath, ok := kb.IsWithinRoots(req.Path, s.opts.KBRoots)
+	if !ok {
+		writeError(w, http.StatusForbidden, "path is outside configured --kb-root allow-list")
+		return
+	}
 	if req.Namespace == "" {
 		req.Namespace = "default"
 	}
-	stats, err := kb.NewIndexer(s.store).IndexPath(r.Context(), req.Namespace, req.Path)
+	stats, err := kb.NewIndexer(s.store).IndexPath(r.Context(), req.Namespace, safePath)
 	if err != nil {
 		writeDomainError(w, err)
 		return

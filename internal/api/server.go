@@ -27,6 +27,8 @@ type Options struct {
 	Embedder      embedder.Embedder
 	LLM           llm.Client
 	VectorBackend string
+	// KBRoots restricts POST /v1/kb/index to explicit allowed directories (empty disables HTTP path indexing).
+	KBRoots []string
 }
 
 type sseHub struct {
