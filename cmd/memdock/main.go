@@ -35,11 +35,13 @@ import (
 )
 
 type vectorFlags struct {
-	embedder   string
-	embedURL   string
-	embedModel string
-	embedKey   string
-	backend    string
+	embedder         string
+	embedURL         string
+	embedModel       string
+	embedKey         string
+	embedQueryPrefix string
+	embedDocPrefix   string
+	backend          string
 	qdrantURL  string
 	qdrantKey  string
 	qdrantCol  string
@@ -60,6 +62,8 @@ func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
 	fs.StringVar(&vf.embedURL, "embed-url", os.Getenv("MEMDOCK_EMBED_URL"), "Embedder base URL")
 	fs.StringVar(&vf.embedModel, "embed-model", os.Getenv("MEMDOCK_EMBED_MODEL"), "Embedding model name")
 	fs.StringVar(&vf.embedKey, "embed-key", os.Getenv("MEMDOCK_EMBED_API_KEY"), "Embedder API key")
+	fs.StringVar(&vf.embedQueryPrefix, "embed-query-prefix", os.Getenv("MEMDOCK_EMBED_QUERY_PREFIX"), "Optional query prefix for asymmetric embedding models (e.g. Voyage, Nomic, Qwen3)")
+	fs.StringVar(&vf.embedDocPrefix, "embed-doc-prefix", os.Getenv("MEMDOCK_EMBED_DOC_PREFIX"), "Optional document prefix for asymmetric embedding models")
 	fs.StringVar(&vf.backend, "vector", envOr("MEMDOCK_VECTOR", "embedded"), "Vector store: embedded | qdrant | pgvector")
 	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMDOCK_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
 	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMDOCK_QDRANT_API_KEY"), "Qdrant API key")
@@ -109,9 +113,9 @@ func buildVectorStack(ctx context.Context, db *sqlite.DB, vf *vectorFlags) (embe
 	case "", "none":
 		return nil, nil, nil
 	case "openai":
-		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0)
+		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0).WithPrefixes(vf.embedQueryPrefix, vf.embedDocPrefix)
 	case "ollama":
-		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0)
+		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0).WithPrefixes(vf.embedQueryPrefix, vf.embedDocPrefix)
 	default:
 		return nil, nil, fmt.Errorf("unknown embedder %q (use none, openai, or ollama)", vf.embedder)
 	}
@@ -730,9 +734,9 @@ func runBench(ctx context.Context, args []string, stdout io.Writer) error {
 	switch strings.ToLower(strings.TrimSpace(vf.embedder)) {
 	case "", "none":
 	case "openai":
-		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0)
+		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0).WithPrefixes(vf.embedQueryPrefix, vf.embedDocPrefix)
 	case "ollama":
-		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0)
+		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0).WithPrefixes(vf.embedQueryPrefix, vf.embedDocPrefix)
 	default:
 		return fmt.Errorf("unknown embedder %q (use none, openai, or ollama)", vf.embedder)
 	}

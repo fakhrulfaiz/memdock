@@ -37,9 +37,10 @@ func embedMemories(ctx context.Context, emb embedder.Embedder, vs vector.Store, 
 			end = len(mems)
 		}
 		batch := mems[start:end]
+		embInfo := emb.Info()
 		texts := make([]string, len(batch))
 		for i, m := range batch {
-			texts[i] = m.Content
+			texts[i] = embedder.FormatDocumentFor(embInfo, m.Content)
 		}
 		vecs, err := emb.Embed(ctx, texts)
 		if err != nil {

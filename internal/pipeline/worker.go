@@ -179,7 +179,8 @@ func (w *Worker) EnqueueExtractWithOptions(episode domain.Memory, opts ExtractOp
 func (w *Worker) handle(ctx context.Context, j job) {
 	switch j.kind {
 	case jobEmbed:
-		vecs, err := w.embedder.Embed(ctx, []string{j.memory.Content})
+		docText := embedder.FormatDocumentFor(w.embedder.Info(), j.memory.Content)
+		vecs, err := w.embedder.Embed(ctx, []string{docText})
 		if err != nil || len(vecs) != 1 {
 			slog.Warn("async embed failed", "memory_id", j.memory.ID, "err", err)
 			return
@@ -230,9 +231,10 @@ func (w *Worker) ReindexAll(ctx context.Context) (int, error) {
 			end = len(mems)
 		}
 		batch := mems[start:end]
+		embInfo := w.embedder.Info()
 		texts := make([]string, len(batch))
 		for i, m := range batch {
-			texts[i] = m.Content
+			texts[i] = embedder.FormatDocumentFor(embInfo, m.Content)
 		}
 		vecs, err := w.embedder.Embed(ctx, texts)
 		if err != nil {

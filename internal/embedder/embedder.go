@@ -13,11 +13,13 @@ import (
 	"time"
 )
 
-// Info identifies the embedding provider, model, and vector dimension.
+// Info identifies the embedding provider, model, vector dimension, and optional asymmetric prefixes.
 type Info struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	Dim      int    `json:"dim"`
+	Provider    string `json:"provider"`
+	Model       string `json:"model"`
+	Dim         int    `json:"dim"`
+	QueryPrefix string `json:"query_prefix,omitempty"`
+	DocPrefix   string `json:"doc_prefix,omitempty"`
 }
 
 // Embedder converts text strings into dense float32 embedding vectors.
@@ -26,16 +28,85 @@ type Embedder interface {
 	Info() Info
 }
 
+// FormatQueryFor applies an explicit QueryPrefix if configured, otherwise falls back to model-specific defaults.
+func FormatQueryFor(info Info, text string) string {
+	if info.QueryPrefix != "" {
+		if strings.HasPrefix(text, info.QueryPrefix) {
+			return text
+		}
+		return info.QueryPrefix + text
+	}
+	return FormatQuery(info.Model, text)
+}
+
+// FormatDocumentFor applies an explicit DocPrefix if configured, otherwise falls back to model-specific defaults.
+func FormatDocumentFor(info Info, text string) string {
+	if info.DocPrefix != "" {
+		if strings.HasPrefix(text, info.DocPrefix) {
+			return text
+		}
+		return info.DocPrefix + text
+	}
+	return FormatDocument(info.Model, text)
+}
+
+// FormatQuery prepends model-specific asymmetric query prefixes when required by the embedding model
+// (e.g. nomic-embed-text, mxbai-embed, snowflake-arctic-embed, e5).
+func FormatQuery(model, text string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.Contains(m, "nomic-embed"):
+		if !strings.HasPrefix(text, "search_query:") {
+			return "search_query: " + text
+		}
+	case strings.Contains(m, "mxbai-embed"), strings.Contains(m, "snowflake-arctic-embed"):
+		const pfx = "Represent this sentence for searching relevant passages: "
+		if !strings.HasPrefix(text, pfx) {
+			return pfx + text
+		}
+	case strings.Contains(m, "e5-"):
+		if !strings.HasPrefix(text, "query:") {
+			return "query: " + text
+		}
+	}
+	return text
+}
+
+// FormatDocument prepends model-specific asymmetric document prefixes when required by the embedding model.
+func FormatDocument(model, text string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.Contains(m, "nomic-embed"):
+		if !strings.HasPrefix(text, "search_document:") {
+			return "search_document: " + text
+		}
+	case strings.Contains(m, "e5-"):
+		if !strings.HasPrefix(text, "passage:") {
+			return "passage: " + text
+		}
+	}
+	return text
+}
+
 // OpenAI implements Embedder against any OpenAI-compatible /v1/embeddings endpoint
 // (OpenAI, OpenRouter, LiteLLM, vLLM, Gemini OpenAI-compat, etc.).
 type OpenAI struct {
-	baseURL string
-	apiKey  string
-	model   string
-	client  *http.Client
+	baseURL     string
+	apiKey      string
+	model       string
+	queryPrefix string
+	docPrefix   string
+	client      *http.Client
 
 	mu  sync.RWMutex
 	dim int
+}
+
+// WithPrefixes overrides the asymmetric query/document prefixes (e.g. for Voyage 4 Nano or Qwen3-Embedding).
+func (o *OpenAI) WithPrefixes(queryPrefix, docPrefix string) *OpenAI {
+	o.queryPrefix = queryPrefix
+	o.docPrefix = docPrefix
+	return o
 }
 
 // NewOpenAI creates an OpenAI-compatible HTTP embedder.
@@ -60,7 +131,7 @@ func (o *OpenAI) Info() Info {
 	o.mu.RLock()
 	d := o.dim
 	o.mu.RUnlock()
-	return Info{Provider: "openai", Model: o.model, Dim: d}
+	return Info{Provider: "openai", Model: o.model, Dim: d, QueryPrefix: o.queryPrefix, DocPrefix: o.docPrefix}
 }
 
 func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error) {
@@ -128,12 +199,21 @@ func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error)
 
 // Ollama implements Embedder against a local Ollama server's /api/embed endpoint.
 type Ollama struct {
-	baseURL string
-	model   string
-	client  *http.Client
+	baseURL     string
+	model       string
+	queryPrefix string
+	docPrefix   string
+	client      *http.Client
 
 	mu  sync.RWMutex
 	dim int
+}
+
+// WithPrefixes overrides the asymmetric query/document prefixes.
+func (o *Ollama) WithPrefixes(queryPrefix, docPrefix string) *Ollama {
+	o.queryPrefix = queryPrefix
+	o.docPrefix = docPrefix
+	return o
 }
 
 // NewOllama creates an Ollama HTTP embedder (default http://127.0.0.1:11434, model nomic-embed-text).
@@ -157,7 +237,7 @@ func (o *Ollama) Info() Info {
 	o.mu.RLock()
 	d := o.dim
 	o.mu.RUnlock()
-	return Info{Provider: "ollama", Model: o.model, Dim: d}
+	return Info{Provider: "ollama", Model: o.model, Dim: d, QueryPrefix: o.queryPrefix, DocPrefix: o.docPrefix}
 }
 
 func (o *Ollama) Embed(ctx context.Context, texts []string) ([][]float32, error) {

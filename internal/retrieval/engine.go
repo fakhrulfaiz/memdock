@@ -15,7 +15,10 @@ import (
 	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
-const rrfK = 60.0
+const (
+	rrfK           = 30.0
+	minVectorScore = 0.35
+)
 
 // Engine coordinates multi-signal retrieval (Lexical FTS5 + Semantic Vector + Graph PPR + optional Reranker)
 // and computes explainable ScoreBreakdowns.
@@ -57,9 +60,9 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	if q.Limit > 200 {
 		q.Limit = 200
 	}
-	candidateLimit := q.Limit * 3
-	if candidateLimit < 20 {
-		candidateLimit = 20
+	candidateLimit := q.Limit * 6
+	if candidateLimit < 60 {
+		candidateLimit = 60
 	}
 
 	// 1. Lexical signal (SQLite FTS5 BM25 — includes expired rows when q.AsOf != nil for time-travel recall)
@@ -79,7 +82,8 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	vectorScore := make(map[string]float64)
 	vectorRank := make(map[string]int)
 	if e.embedder != nil && e.vectors != nil && strings.TrimSpace(q.Query) != "" {
-		vecs, err := e.embedder.Embed(ctx, []string{q.Query})
+		qText := embedder.FormatQueryFor(e.embedder.Info(), q.Query)
+		vecs, err := e.embedder.Embed(ctx, []string{qText})
 		if err != nil {
 			slog.Warn("vector recall embed failed, degrading to BM25+Graph", "err", err)
 		} else if len(vecs) == 1 && len(vecs[0]) > 0 {
@@ -91,7 +95,7 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 				slog.Warn("vector recall search failed, degrading to BM25+Graph", "err", err)
 			} else {
 				for _, vh := range vhits {
-					if vh.Score > 0 {
+					if vh.Score >= minVectorScore {
 						vectorScore[vh.ID] = vh.Score
 					}
 				}
@@ -247,10 +251,21 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 			rrf += 1.0 / (rrfK + float64(lr))
 		}
 		if vr > 0 {
-			rrf += 1.0 / (rrfK + float64(vr))
+			cos := vectorScore[id]
+			if cos < 0 {
+				cos = 0
+			}
+			if cos > 1 {
+				cos = 1
+			}
+			rrf += (1.0 / (rrfK + float64(vr))) * (0.5 + 0.5*cos)
 		}
 		if gr > 0 {
 			rrf += 1.0 / (rrfK + float64(gr))
+		}
+		// Boost memories confirmed by both lexical and semantic signals.
+		if lr > 0 && vr > 0 {
+			rrf *= 1.15
 		}
 
 		decay := EbbinghausDecay(mem.LastAccessedAt, now, mem.Stability)
