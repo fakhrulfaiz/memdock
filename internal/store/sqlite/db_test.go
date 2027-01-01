@@ -4,11 +4,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func TestOpenAppliesMigrationsIdempotently(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "memcore.db")
+	path := filepath.Join(t.TempDir(), "memdock.db")
 	db, err := sqlite.Open(path)
 	if err != nil {
 		t.Fatalf("first Open: %v", err)

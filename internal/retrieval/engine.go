@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/graph"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/graph"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
 const rrfK = 60.0

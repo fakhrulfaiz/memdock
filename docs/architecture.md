@@ -1,7 +1,7 @@
-# Agent Memory (`memcore`) — Architecture & Design
+# Agent Memory (`memdock`) — Architecture & Design
 
-> **Working directory:** `/home/mffaiz/code/agent-memory`
-> **Binary:** `memcore` (Go, single static binary, CGO-free)
+> **Working directory:** `/home/mffaiz/code/memdock`
+> **Binary:** `memdock` (Go, single static binary, CGO-free)
 > **Status:** Finalized design decisions (ready for approval)
 
 ---
@@ -283,7 +283,7 @@ erDiagram
 
 ### Approach A: Single-Binary Pure-Go SQLite Core + Pluggable Vector Backends *(Recommended)*
 - **Stack:** `modernc.org/sqlite` (CGO-free, FTS5 built in) + `VectorStore` interface (`embedded` default: SQLite BLOBs + pure-Go flat cosine under ~10k vectors / `coder/hnsw` above 10k; opt-in external adapters for **Qdrant** and **Postgres `pgvector`**) + in-memory Go graph for Personalized PageRank + official `modelcontextprotocol/go-sdk` + `//go:embed` Inspector UI.
-- **Pros:** Zero external infrastructure out of the box (`memcore serve` just works); cross-compiles cleanly to Linux/macOS/Windows; portable single `.db` file for local/team use; scales out cleanly to Qdrant or `pgvector` via config (`--vector=qdrant` / `--vector=pgvector`) when needed; teaches idiomatic Go interfaces cleanly without CGO pain.
+- **Pros:** Zero external infrastructure out of the box (`memdock serve` just works); cross-compiles cleanly to Linux/macOS/Windows; portable single `.db` file for local/team use; scales out cleanly to Qdrant or `pgvector` via config (`--vector=qdrant` / `--vector=pgvector`) when needed; teaches idiomatic Go interfaces cleanly without CGO pain.
 - **Trade-offs:** Default embedded mode holds the active HNSW index in RAM (~300 MB per 100k × 768-dim `float32`, or ~75 MB with `int8` quantization); large multi-node deployments simply switch `--vector` to Qdrant or `pgvector`.
 
 ```go
@@ -311,7 +311,7 @@ type VectorStore interface {
 
 ```text
 agent-memory/
-├── cmd/memcore/             # Entrypoint: CLI subcommands (serve, mcp, add, search, graph, kb)
+├── cmd/memdock/             # Entrypoint: CLI subcommands (serve, mcp, add, search, graph, kb)
 ├── internal/
 │   ├── domain/              # Pure Go structs & interfaces (Memory, Entity, Edge, SearchResult, Store, Embedder, LLM)
 │   ├── store/sqlite/        # SQLite schema, migrations, FTS5, bi-temporal queries, audit log
@@ -335,8 +335,8 @@ agent-memory/
 - **Working Memory blocks (Letta-style):** Pinned, always-loadable editable blocks (`user_profile`, `project_rules`, `persona`, etc.) stored in `working_blocks` with optimistic versioning, alongside searchable episodic/semantic/procedural memories.
 - **Admission & deduplication:** Deterministic guards in Tier 0/1 (SHA-256 exact dedup, optional `> 0.92` cosine near-duplicate warning/merge when an embedder is configured, and explicit `supersedes_id` support); automatic semantic contradiction resolution upgrades cleanly in Tier 2 (LLM).
 - **Compact MCP surface (7 tools):** `remember`, `recall`, `forget`, `block_get` / `block_set`, `graph_link`, `graph_query`, and `ingest_episode` — minimal prompt-token overhead while exposing memory, working blocks, and bi-temporal graph.
-- **HTTP API:** Native REST API (`/v1/memories`, `/v1/blocks`, `/v1/graph`, `/v1/recall`) + SSE live event stream + thin optional Mem0-compatible adapter routes (`/v1/mem0/...`) so existing Mem0 clients can point at `memcore` with a base-URL swap.
-- **Embedding model safety:** Track `(provider, model, dim)` per vector collection, fail loudly on mismatched dimensions instead of returning garbage, and provide `memcore reindex` to migrate cleanly.
+- **HTTP API:** Native REST API (`/v1/memories`, `/v1/blocks`, `/v1/graph`, `/v1/recall`) + SSE live event stream + thin optional Mem0-compatible adapter routes (`/v1/mem0/...`) so existing Mem0 clients can point at `memdock` with a base-URL swap.
+- **Embedding model safety:** Track `(provider, model, dim)` per vector collection, fail loudly on mismatched dimensions instead of returning garbage, and provide `memdock reindex` to migrate cleanly.
 - **First-class Embedded Inspector UI:** Pure Go `html/template` + lightweight vanilla JS/CSS + tiny SVG/Canvas interactive graph viewer embedded via `//go:embed` (zero Node/npm build step, 100% pure Go repo). Screens:
   1. **Memories & Working Blocks** (browse, filter by scope/type, edit, inspect provenance & decay)
   2. **Graph Explorer** (interactive entity/edge canvas with bi-temporal `as_of` time slider)
@@ -350,7 +350,7 @@ agent-memory/
 1. **Phase 1 — Core Store, Working Blocks, Lexical + Bi-Temporal Graph + PPR, CLI, MCP & Basic Inspector UI (Zero-LLM):**
    SQLite schema & migrations, CRUD + scoping + provenance + SHA-256 dedup, Working Blocks, FTS5 BM25, bi-temporal entities/edges, pure-Go Personalized PageRank, RRF + Ebbinghaus decay, CLI, compact MCP server (`stdio` + Streamable HTTP), and initial embedded Inspector UI (Memories, Blocks, Graph, Retrieval Debugger).
 2. **Phase 2 — Semantic Vectors (`embedded` + `qdrant`) + Full HTTP API (incl. Mem0 Shim) + UI Polish:**
-   Pluggable `Embedder` (Ollama / OpenAI-compatible), `VectorStore` interface with `embedded` default (SQLite BLOBs + flat/`coder/hnsw`) + `qdrant` adapter first (`pgvector` next), `(provider, model, dim)` tracking + `memcore reindex`, 3-way hybrid retrieval with score explanations, REST API + SSE + Mem0-compat routes, and full Inspector UI polish.
+   Pluggable `Embedder` (Ollama / OpenAI-compatible), `VectorStore` interface with `embedded` default (SQLite BLOBs + flat/`coder/hnsw`) + `qdrant` adapter first (`pgvector` next), `(provider, model, dim)` tracking + `memdock reindex`, 3-way hybrid retrieval with score explanations, REST API + SSE + Mem0-compat routes, and full Inspector UI polish.
 3. **Phase 3 — Optional Async LLM Pipeline (Mem0 / Graphiti / Hindsight parity):**
    `ingest_episode` async worker for automatic fact/entity extraction, bi-temporal contradiction superseding, and periodic reflection/consolidation.
 4. **Phase 4 — Knowledge Base + Benchmarks:**

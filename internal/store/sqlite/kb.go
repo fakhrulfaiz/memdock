@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 // UpsertKBDocument stores a document and its chunks transactionally in the Knowledge Base.

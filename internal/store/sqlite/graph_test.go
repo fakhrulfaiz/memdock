@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 func TestBiTemporalAsOfQueries(t *testing.T) {

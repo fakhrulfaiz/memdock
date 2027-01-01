@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/api"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/api"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func newTestServer(t *testing.T, opts api.Options) *httptest.Server {

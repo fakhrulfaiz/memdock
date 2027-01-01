@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 // Compile-time interface check: fails the build immediately if *DB drifts from domain.Store.
@@ -298,7 +298,7 @@ func (db *DB) ListMemories(ctx context.Context, f domain.MemoryFilter) ([]domain
 	return out, rows.Err()
 }
 
-// ListAllActiveMemories returns every non-expired memory across all namespaces (used by 'memcore reindex').
+// ListAllActiveMemories returns every non-expired memory across all namespaces (used by 'memdock reindex').
 func (db *DB) ListAllActiveMemories(ctx context.Context) ([]domain.Memory, error) {
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT id, namespace, scope_user, scope_project, scope_agent,

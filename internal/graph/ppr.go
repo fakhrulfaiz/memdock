@@ -4,7 +4,7 @@ package graph
 import (
 	"math"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 // PPROptions configures damped Personalized PageRank.

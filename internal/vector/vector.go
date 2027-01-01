@@ -7,12 +7,12 @@ import (
 	"errors"
 	"math"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
 )
 
 // ErrDimensionMismatch is returned when an operation's vector dimension disagrees with the active collection.
-var ErrDimensionMismatch = errors.New("vector dimension mismatch (run 'memcore reindex' after changing embedding model)")
+var ErrDimensionMismatch = errors.New("vector dimension mismatch (run 'memdock reindex' after changing embedding model)")
 
 // Metadata stores scope fields alongside each vector so searches can pre-filter cleanly.
 type Metadata struct {
@@ -37,7 +37,7 @@ type Store interface {
 	Search(ctx context.Context, vec []float32, filter Filter, k int) ([]ScoredID, error)
 	// EnsureModel verifies (provider, model, dim) matches the collection, returning ErrDimensionMismatch on conflict.
 	EnsureModel(ctx context.Context, info embedder.Info) error
-	// Reset clears all stored vectors and resets collection metadata to info (used by 'memcore reindex').
+	// Reset clears all stored vectors and resets collection metadata to info (used by 'memdock reindex').
 	Reset(ctx context.Context, info embedder.Info) error
 	BackendName() string
 	Close() error

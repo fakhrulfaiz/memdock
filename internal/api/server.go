@@ -1,4 +1,4 @@
-// Package api exposes memcore's native REST API, thin Mem0-compat shim, SSE live events, and embedded Inspector UI.
+// Package api exposes memdock's native REST API, thin Mem0-compat shim, SSE live events, and embedded Inspector UI.
 package api
 
 import (
@@ -7,12 +7,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/llm"
-	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/ui"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/llm"
+	"github.com/fakhrulfaiz/memdock/internal/pipeline"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/ui"
 )
 
 // Options configures the HTTP handler.

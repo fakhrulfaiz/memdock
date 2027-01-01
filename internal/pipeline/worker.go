@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/llm"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/llm"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
 type jobKind int

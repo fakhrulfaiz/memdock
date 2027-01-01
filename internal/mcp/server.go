@@ -1,4 +1,4 @@
-// Package mcpserver exposes memcore's compact MCP tool surface using the official Go MCP SDK.
+// Package mcpserver exposes memdock's compact MCP tool surface using the official Go MCP SDK.
 package mcpserver
 
 import (
@@ -9,13 +9,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/kb"
-	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/kb"
+	"github.com/fakhrulfaiz/memdock/internal/pipeline"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
 )
 
-// NewServer constructs an MCP server with memcore's compact tools registered.
+// NewServer constructs an MCP server with memdock's compact tools registered.
 // Pass an optional pipeline.Worker via NewServerWithWorker to enable async embedding on writes.
 func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
 	return NewServerWithWorker(store, engine, nil)
@@ -24,7 +24,7 @@ func NewServer(store domain.Store, engine *retrieval.Engine) *mcp.Server {
 // NewServerWithWorker constructs an MCP server wired to an optional async embedding worker.
 func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *pipeline.Worker) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
-		Name:    "memcore",
+		Name:    "memdock",
 		Version: "0.1.0",
 	}, nil)
 

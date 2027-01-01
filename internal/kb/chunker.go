@@ -4,7 +4,7 @@ package kb
 import (
 	"strings"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 const defaultMaxChunkChars = 900

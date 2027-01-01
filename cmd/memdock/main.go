@@ -1,4 +1,4 @@
-// Command memcore runs the standalone Go AI agent memory engine (HTTP+UI server, MCP server, and CLI).
+// Command memdock runs the standalone Go AI agent memory engine (HTTP+UI server, MCP server, and CLI).
 package main
 
 import (
@@ -18,19 +18,19 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/api"
-	"github.com/fakhrulfaiz/agent-memory/internal/bench"
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/kb"
-	"github.com/fakhrulfaiz/agent-memory/internal/llm"
-	mcpserver "github.com/fakhrulfaiz/agent-memory/internal/mcp"
-	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector/embedded"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector/qdrant"
+	"github.com/fakhrulfaiz/memdock/internal/api"
+	"github.com/fakhrulfaiz/memdock/internal/bench"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/kb"
+	"github.com/fakhrulfaiz/memdock/internal/llm"
+	mcpserver "github.com/fakhrulfaiz/memdock/internal/mcp"
+	"github.com/fakhrulfaiz/memdock/internal/pipeline"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/vector/embedded"
+	"github.com/fakhrulfaiz/memdock/internal/vector/qdrant"
 )
 
 type vectorFlags struct {
@@ -50,18 +50,18 @@ type vectorFlags struct {
 
 func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
 	vf := &vectorFlags{}
-	fs.StringVar(&vf.embedder, "embedder", envOr("MEMCORE_EMBEDDER", "none"), "Embedder: none | openai | ollama")
-	fs.StringVar(&vf.embedURL, "embed-url", os.Getenv("MEMCORE_EMBED_URL"), "Embedder base URL")
-	fs.StringVar(&vf.embedModel, "embed-model", os.Getenv("MEMCORE_EMBED_MODEL"), "Embedding model name")
-	fs.StringVar(&vf.embedKey, "embed-key", os.Getenv("MEMCORE_EMBED_API_KEY"), "Embedder API key")
-	fs.StringVar(&vf.backend, "vector", envOr("MEMCORE_VECTOR", "embedded"), "Vector store: embedded | qdrant")
-	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMCORE_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
-	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMCORE_QDRANT_API_KEY"), "Qdrant API key")
-	fs.StringVar(&vf.qdrantCol, "qdrant-collection", envOr("MEMCORE_QDRANT_COLLECTION", "memcore_memories"), "Qdrant collection name")
-	fs.StringVar(&vf.llmProv, "llm", envOr("MEMCORE_LLM", "none"), "Optional Tier-2 LLM: none | openai | ollama")
-	fs.StringVar(&vf.llmURL, "llm-url", os.Getenv("MEMCORE_LLM_URL"), "LLM base URL")
-	fs.StringVar(&vf.llmModel, "llm-model", os.Getenv("MEMCORE_LLM_MODEL"), "LLM model name")
-	fs.StringVar(&vf.llmKey, "llm-key", os.Getenv("MEMCORE_LLM_API_KEY"), "LLM API key")
+	fs.StringVar(&vf.embedder, "embedder", envOr("MEMDOCK_EMBEDDER", "none"), "Embedder: none | openai | ollama")
+	fs.StringVar(&vf.embedURL, "embed-url", os.Getenv("MEMDOCK_EMBED_URL"), "Embedder base URL")
+	fs.StringVar(&vf.embedModel, "embed-model", os.Getenv("MEMDOCK_EMBED_MODEL"), "Embedding model name")
+	fs.StringVar(&vf.embedKey, "embed-key", os.Getenv("MEMDOCK_EMBED_API_KEY"), "Embedder API key")
+	fs.StringVar(&vf.backend, "vector", envOr("MEMDOCK_VECTOR", "embedded"), "Vector store: embedded | qdrant")
+	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMDOCK_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
+	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMDOCK_QDRANT_API_KEY"), "Qdrant API key")
+	fs.StringVar(&vf.qdrantCol, "qdrant-collection", envOr("MEMDOCK_QDRANT_COLLECTION", "memdock_memories"), "Qdrant collection name")
+	fs.StringVar(&vf.llmProv, "llm", envOr("MEMDOCK_LLM", "none"), "Optional Tier-2 LLM: none | openai | ollama")
+	fs.StringVar(&vf.llmURL, "llm-url", os.Getenv("MEMDOCK_LLM_URL"), "LLM base URL")
+	fs.StringVar(&vf.llmModel, "llm-model", os.Getenv("MEMDOCK_LLM_MODEL"), "LLM model name")
+	fs.StringVar(&vf.llmKey, "llm-key", os.Getenv("MEMDOCK_LLM_API_KEY"), "LLM API key")
 	return vf
 }
 
@@ -119,7 +119,7 @@ func main() {
 	defer cancel()
 
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "memcore: %v\n", err)
+		fmt.Fprintf(os.Stderr, "memdock: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -127,9 +127,9 @@ func main() {
 func defaultDBPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return "memcore.db"
+		return "memdock.db"
 	}
-	return filepath.Join(home, ".memcore", "memcore.db")
+	return filepath.Join(home, ".memdock", "memdock.db")
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -172,7 +172,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `memcore — single-binary Go AI agent memory engine
+	fmt.Fprintln(w, `memdock — single-binary Go AI agent memory engine
 
 Commands:
   serve    Start HTTP API, Embedded Inspector UI, and Streamable HTTP MCP (/mcp)
@@ -192,8 +192,8 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
-	apiKey := fs.String("api-key", os.Getenv("MEMCORE_API_KEY"), "Optional Bearer API key for /v1/* and /mcp")
-	kbRoot := fs.String("kb-root", os.Getenv("MEMCORE_KB_ROOT"), "Comma-separated allowed root directories for HTTP /v1/kb/index")
+	apiKey := fs.String("api-key", os.Getenv("MEMDOCK_API_KEY"), "Optional Bearer API key for /v1/* and /mcp")
+	kbRoot := fs.String("kb-root", os.Getenv("MEMDOCK_KB_ROOT"), "Comma-separated allowed root directories for HTTP /v1/kb/index")
 	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -223,7 +223,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	defer worker.Stop()
 
 	mcpSrv := mcpserver.NewServerWithWorker(db, eng, worker)
-	// Stateless mode avoids leaking idle Streamable HTTP sessions since memcore sends no server-initiated requests.
+	// Stateless mode avoids leaking idle Streamable HTTP sessions since memdock sends no server-initiated requests.
 	mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, &mcp.StreamableHTTPOptions{Stateless: true})
 
 	vecBackend := "none"
@@ -256,7 +256,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		fmt.Fprintf(stdout, "memcore listening on http://%s (db: %s)\n", *addr, *dbPath)
+		fmt.Fprintf(stdout, "memdock listening on http://%s (db: %s)\n", *addr, *dbPath)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -667,7 +667,7 @@ func runKB(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func runBench(ctx context.Context, stdout io.Writer) error {
-	dir, err := os.MkdirTemp("", "memcore-bench-*")
+	dir, err := os.MkdirTemp("", "memdock-bench-*")
 	if err != nil {
 		return err
 	}
@@ -677,7 +677,7 @@ func runBench(ctx context.Context, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "memcore benchmark: %d/%d passed | Recall@5=%.0f%% | MRR=%.2f | Abstention=%.0f%% | p50=%s p95=%s\n",
+	fmt.Fprintf(stdout, "memdock benchmark: %d/%d passed | Recall@5=%.0f%% | MRR=%.2f | Abstention=%.0f%% | p50=%s p95=%s\n",
 		rep.Passed, rep.Total, rep.RecallAt5*100, rep.MRR, rep.Abstention*100, rep.P50Latency, rep.P95Latency)
 	for _, c := range rep.Cases {
 		mark := "PASS"

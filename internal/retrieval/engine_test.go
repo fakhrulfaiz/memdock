@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func openTestEngine(t *testing.T) (*sqlite.DB, *retrieval.Engine) {

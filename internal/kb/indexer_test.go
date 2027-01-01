@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/kb"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/kb"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func TestKBIndexDedupSearchAndMemoryIsolation(t *testing.T) {
@@ -22,7 +22,7 @@ func TestKBIndexDedupSearchAndMemoryIsolation(t *testing.T) {
 
 	docDir := t.TempDir()
 	mdPath := filepath.Join(docDir, "guide.md")
-	content := "# Deployment\nUse CGO_ENABLED=0 when building memcore.\n\n## Backup\nCopy the single SQLite file while WAL is checkpointed.\n"
+	content := "# Deployment\nUse CGO_ENABLED=0 when building memdock.\n\n## Backup\nCopy the single SQLite file while WAL is checkpointed.\n"
 	if err := os.WriteFile(mdPath, []byte(content), 0o644); err != nil {
 		t.Fatalf("write md: %v", err)
 	}

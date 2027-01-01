@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/llm"
-	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/llm"
+	"github.com/fakhrulfaiz/memdock/internal/pipeline"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 type stubLLM struct {

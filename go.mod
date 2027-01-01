@@ -1,4 +1,4 @@
-module github.com/fakhrulfaiz/agent-memory
+module github.com/fakhrulfaiz/memdock
 
 go 1.27.5
 

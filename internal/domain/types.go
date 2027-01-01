@@ -1,4 +1,4 @@
-// Package domain holds pure, dependency-free types and storage contracts for memcore.
+// Package domain holds pure, dependency-free types and storage contracts for memdock.
 package domain
 
 import (

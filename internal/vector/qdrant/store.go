@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
 var _ vector.Store = (*Store)(nil)
@@ -38,7 +38,7 @@ func New(baseURL, apiKey, collection string) *Store {
 		baseURL = "http://127.0.0.1:6333"
 	}
 	if collection == "" {
-		collection = "memcore_memories"
+		collection = "memdock_memories"
 	}
 	return &Store{
 		baseURL:    baseURL,
@@ -51,7 +51,7 @@ func New(baseURL, apiKey, collection string) *Store {
 func (s *Store) BackendName() string { return "qdrant" }
 func (s *Store) Close() error        { return nil }
 
-// pointUUID derives a deterministic RFC-4122-shaped UUID string from a memcore ID
+// pointUUID derives a deterministic RFC-4122-shaped UUID string from a memdock ID
 // (Qdrant point IDs require unsigned int64 or UUID).
 func pointUUID(id string) string {
 	sum := sha256.Sum256([]byte(id))

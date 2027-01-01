@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/kb"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/kb"
 )
 
 func (s *server) handleListKBDocs(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +38,7 @@ func (s *server) handleIndexKB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(s.opts.KBRoots) == 0 {
-		writeError(w, http.StatusForbidden, "HTTP KB indexing is disabled; start memcore serve with --kb-root <dir> or use 'memcore kb index'")
+		writeError(w, http.StatusForbidden, "HTTP KB indexing is disabled; start memdock serve with --kb-root <dir> or use 'memdock kb index'")
 		return
 	}
 	safePath, ok := kb.IsWithinRoots(req.Path, s.opts.KBRoots)

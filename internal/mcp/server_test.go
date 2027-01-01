@@ -8,9 +8,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	mcpserver "github.com/fakhrulfaiz/agent-memory/internal/mcp"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	mcpserver "github.com/fakhrulfaiz/memdock/internal/mcp"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func TestMCPToolsEndToEnd(t *testing.T) {
@@ -56,7 +56,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	res, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
 		Name: "remember",
 		Arguments: map[string]any{
-			"content":   "Alice uses Go for memcore",
+			"content":   "Alice uses Go for memdock",
 			"namespace": "default",
 		},
 	})
@@ -77,7 +77,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		Name: "block_set",
 		Arguments: map[string]any{
 			"label":   "user_profile",
-			"content": "Building memcore in Go",
+			"content": "Building memdock in Go",
 		},
 	})
 	if err != nil || res.IsError {
@@ -98,7 +98,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		Arguments: map[string]any{
 			"source":           "Alice",
 			"relation":         "builds",
-			"target":           "memcore",
+			"target":           "memdock",
 			"source_memory_id": remOut.ID,
 		},
 	})

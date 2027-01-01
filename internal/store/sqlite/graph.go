@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 // UpsertEntity inserts or updates an entity uniquely identified by (namespace, name).

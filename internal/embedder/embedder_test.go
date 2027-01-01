@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
 )
 
 func TestOpenAIEmbedder(t *testing.T) {

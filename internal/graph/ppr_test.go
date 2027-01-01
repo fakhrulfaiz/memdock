@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/graph"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/graph"
 )
 
 func TestPPRMultiHopRanking(t *testing.T) {

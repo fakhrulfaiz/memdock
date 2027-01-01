@@ -15,7 +15,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	var out, errBuf bytes.Buffer
 
 	// 1. Add memory
-	if err := run(ctx, []string{"add", "--db", dbPath, "Alice uses Go for memcore"}, &out, &errBuf); err != nil {
+	if err := run(ctx, []string{"add", "--db", dbPath, "Alice uses Go for memdock"}, &out, &errBuf); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	memID := strings.TrimSpace(out.String())

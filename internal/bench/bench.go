@@ -1,4 +1,4 @@
-// Package bench implements a LoCoMo / LongMemEval-inspired evaluation harness for memcore.
+// Package bench implements a LoCoMo / LongMemEval-inspired evaluation harness for memdock.
 package bench
 
 import (
@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/retrieval"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 // CaseResult records the outcome of one evaluation query.
@@ -56,7 +56,7 @@ func Run(ctx context.Context, tempDir string) (Report, error) {
 	mAustin, _, _ := db.AddMemory(ctx, domain.Memory{Scope: work, Content: "Alice moved to Austin Texas", ValidFrom: tJun}, mNYC.ID)
 	mPayments, _, _ := db.AddMemory(ctx, domain.Memory{Scope: work, Content: "Alice maintains the Payments service"}, "")
 	mPG, _, _ := db.AddMemory(ctx, domain.Memory{Scope: work, Content: "Payments service uses Postgres 17 with read replicas"}, "")
-	mDeploy, _, _ := db.AddMemory(ctx, domain.Memory{Scope: work, Content: "Deploy memcore with CGO_ENABLED=0 for static Linux binaries", Type: domain.MemoryProcedural}, "")
+	mDeploy, _, _ := db.AddMemory(ctx, domain.Memory{Scope: work, Content: "Deploy memdock with CGO_ENABLED=0 for static Linux binaries", Type: domain.MemoryProcedural}, "")
 	_, _, _ = db.AddMemory(ctx, domain.Memory{Scope: personal, Content: "Personal secret recipe uses saffron and cardamom"}, "")
 
 	alice, _ := db.UpsertEntity(ctx, domain.Entity{Namespace: "work", Name: "Alice", Type: "person"})

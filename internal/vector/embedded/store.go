@@ -12,9 +12,9 @@ import (
 
 	"github.com/coder/hnsw"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
 const (
@@ -170,7 +170,7 @@ func (s *Store) EnsureModel(ctx context.Context, info embedder.Info) error {
 	return nil
 }
 
-// Reset wipes all stored embeddings and updates vector_meta to info (used by 'memcore reindex').
+// Reset wipes all stored embeddings and updates vector_meta to info (used by 'memdock reindex').
 func (s *Store) Reset(ctx context.Context, info embedder.Info) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

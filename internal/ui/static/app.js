@@ -17,14 +17,14 @@
   function applyTheme(mode) {
     if (mode === "auto") {
       document.documentElement.removeAttribute("data-theme");
-      localStorage.removeItem("memcore_theme");
+      localStorage.removeItem("memdock_theme");
     } else {
       document.documentElement.setAttribute("data-theme", mode);
-      localStorage.setItem("memcore_theme", mode);
+      localStorage.setItem("memdock_theme", mode);
     }
     $("theme-btn").textContent = "Theme: " + mode[0].toUpperCase() + mode.slice(1);
   }
-  let currentTheme = localStorage.getItem("memcore_theme") || "auto";
+  let currentTheme = localStorage.getItem("memdock_theme") || "auto";
   applyTheme(currentTheme);
   $("theme-btn").addEventListener("click", () => {
     currentTheme = themes[(themes.indexOf(currentTheme) + 1) % themes.length];

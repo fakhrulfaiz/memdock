@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/llm"
+	"github.com/fakhrulfaiz/memdock/internal/llm"
 )
 
 func TestOpenAICompleteJSON(t *testing.T) {

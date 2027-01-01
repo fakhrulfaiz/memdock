@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 const extractSystemPrompt = `You are a memory extraction engine for AI agents.

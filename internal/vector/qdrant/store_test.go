@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector/qdrant"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/vector/qdrant"
 )
 
 func TestQdrantStoreHTTPAdapter(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/bench"
+	"github.com/fakhrulfaiz/memdock/internal/bench"
 )
 
 func TestBenchmarkSuitePasses100Percent(t *testing.T) {

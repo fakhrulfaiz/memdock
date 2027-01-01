@@ -1,10 +1,10 @@
-# `memcore` Phase 1 — Core Go Memory Engine Implementation Plan
+# `memdock` Phase 1 — Core Go Memory Engine Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship a standalone, single-binary, CGO-free Go memory engine (`memcore`) with SQLite WAL/FTS5 storage, Letta-style Working Blocks, bi-temporal Knowledge Graph with pure-Go Personalized PageRank, explainable RRF + Ebbinghaus decay retrieval, a compact MCP server, native + Mem0-compat HTTP API, CLI, and an embedded pure-Go Inspector UI.
+**Goal:** Ship a standalone, single-binary, CGO-free Go memory engine (`memdock`) with SQLite WAL/FTS5 storage, Letta-style Working Blocks, bi-temporal Knowledge Graph with pure-Go Personalized PageRank, explainable RRF + Ebbinghaus decay retrieval, a compact MCP server, native + Mem0-compat HTTP API, CLI, and an embedded pure-Go Inspector UI.
 
-**Architecture:** Hexagonal Go layout under `/home/mffaiz/code/agent-memory` where `internal/domain` defines pure types and storage/service contracts, `internal/store/sqlite` persists everything in one portable SQLite file (`modernc.org/sqlite`), `internal/graph` runs in-memory Personalized PageRank over active bi-temporal edges, `internal/retrieval` fuses lexical + graph signals via RRF and Ebbinghaus decay, and `internal/api`, `internal/ui`, `internal/mcp`, and `cmd/memcore` expose the core without duplicating business logic.
+**Architecture:** Hexagonal Go layout under `/home/mffaiz/code/memdock` where `internal/domain` defines pure types and storage/service contracts, `internal/store/sqlite` persists everything in one portable SQLite file (`modernc.org/sqlite`), `internal/graph` runs in-memory Personalized PageRank over active bi-temporal edges, `internal/retrieval` fuses lexical + graph signals via RRF and Ebbinghaus decay, and `internal/api`, `internal/ui`, `internal/mcp`, and `cmd/memdock` expose the core without duplicating business logic.
 
 **Tech Stack:** Go 1.24+ (CGO-free), `modernc.org/sqlite` (WAL + FTS5), `github.com/modelcontextprotocol/go-sdk`, Go stdlib `net/http` (1.22+ routing), `html/template`, `//go:embed`, `testing` (table-driven tests).
 
@@ -14,10 +14,10 @@
 
 - Pure Go, `CGO_ENABLED=0` — must build and pass `go test ./...` with no C compiler required.
 - Zero external databases and zero required LLM/embedding API keys in Phase 1 (Tier 0 works offline out of the box).
-- Single binary `memcore` with Inspector UI embedded via `//go:embed` (zero Node/npm build step).
+- Single binary `memdock` with Inspector UI embedded via `//go:embed` (zero Node/npm build step).
 - Multi-tenant scoping (`namespace`, `scope_user`, `scope_project`, `scope_agent`) enforced in every table and query from day 1; default `namespace = "default"`.
 - Strict separation between Memory tables (`working_blocks`, `memories`, `memory_links`, `entities`, `edges`, `memory_events`) and future Knowledge Base tables (`kb_*` reserved for Phase 4).
-- All commits on `develop` in `/home/mffaiz/code/agent-memory` as `fakhrulfaiz <fakhrulfaiz2003@gmail.com>` with no AI attribution.
+- All commits on `develop` in `/home/mffaiz/code/memdock` as `fakhrulfaiz <fakhrulfaiz2003@gmail.com>` with no AI attribution.
 
 ## Review Focus
 
@@ -31,7 +31,7 @@
 
 ## File Map
 
-- `go.mod`, `go.sum` — Go module `github.com/fakhrulfaiz/agent-memory`
+- `go.mod`, `go.sum` — Go module `github.com/fakhrulfaiz/memdock`
 - `internal/domain/types.go` — Core domain structs (`Scope`, `Memory`, `MemoryType`, `WorkingBlock`, `Entity`, `Edge`, `MemoryLink`, `MemoryEvent`, `RecallQuery`, `RecallResult`, `ScoreBreakdown`) and sentinel errors (`ErrNotFound`, `ErrDuplicate`, `ErrVersionConflict`, `ErrBlockTooLarge`, `ErrInvalidInput`)
 - `internal/domain/store.go` — `Store` interface consumed by retrieval, API, MCP, and CLI
 - `internal/store/sqlite/db.go`, `migrations.go` — SQLite connection (`WAL`, `foreign_keys=ON`), schema migrations, FTS5 setup
@@ -43,7 +43,7 @@
 - `internal/api/server.go`, `handlers.go`, `mem0.go` — Native REST API (`/v1/*`), optional Bearer API-key auth, SSE live event hub, thin Mem0-compat shim (`/v1/mem0/memories`)
 - `internal/ui/ui.go`, `templates/*.html`, `static/app.css`, `static/app.js` — Embedded pure-Go Inspector UI (Memories & Blocks, Interactive SVG Graph Explorer with `as_of`, Retrieval Score Debugger, Audit Timeline)
 - `internal/mcp/server.go` — Compact 7-tool MCP server (`remember`, `recall`, `forget`, `block_get`/`block_set`, `graph_link`, `graph_query`, `ingest_episode`) via `modelcontextprotocol/go-sdk`
-- `cmd/memcore/main.go` — CLI entrypoint (`serve`, `mcp`, `add`, `recall`, `forget`, `block`, `graph`)
+- `cmd/memdock/main.go` — CLI entrypoint (`serve`, `mcp`, `add`, `recall`, `forget`, `block`, `graph`)
 
 ---
 
@@ -65,15 +65,15 @@
   - `domain.Store` interface (methods implemented across Tasks 2–4)
   - `sqlite.Open(dsn string) (*sqlite.DB, error)` and `(*sqlite.DB).Close() error`
 
-- [ ] **Step 1: Initialize git repo & Go module in `/home/mffaiz/code/agent-memory`**
+- [ ] **Step 1: Initialize git repo & Go module in `/home/mffaiz/code/memdock`**
 
-Run `git init -b develop` and `go mod init github.com/fakhrulfaiz/agent-memory`, then add `modernc.org/sqlite` (verify `go version` is ≥ 1.24 first; install Go if missing).
+Run `git init -b develop` and `go mod init github.com/fakhrulfaiz/memdock`, then add `modernc.org/sqlite` (verify `go version` is ≥ 1.24 first; install Go if missing).
 
 - [ ] **Step 2: Write the failing DB migration test in `internal/store/sqlite/db_test.go`**
 
 ```go
 func TestOpenAppliesMigrationsIdempotently(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "memcore.db")
+	path := filepath.Join(t.TempDir(), "memdock.db")
 	db, err := sqlite.Open(path)
 	if err != nil {
 		t.Fatalf("first Open: %v", err)
@@ -121,7 +121,7 @@ Expected: PASS.
 
 ```bash
 git add docs/architecture.md go.mod go.sum internal/domain internal/store/sqlite
-git commit -m "init memcore module, domain types, and SQLite schema migrations"
+git commit -m "init memdock module, domain types, and SQLite schema migrations"
 ```
 
 ---
@@ -415,25 +415,25 @@ git commit -m "add compact MCP server using official Go MCP SDK"
 
 ---
 
-### Task 8: `memcore` CLI Entrypoint & Full-Stack Verification
+### Task 8: `memdock` CLI Entrypoint & Full-Stack Verification
 
 **Files:**
-- Create: `cmd/memcore/main.go`
-- Test: `cmd/memcore/main_test.go`
+- Create: `cmd/memdock/main.go`
+- Test: `cmd/memdock/main_test.go`
 
 **Interfaces:**
 - Consumes: `sqlite.Open`, `retrieval.NewEngine`, `api.NewHandler`, `mcp.NewServer`
 - Produces:
-  - Single binary `memcore` with subcommands:
-    - `memcore serve [--db ~/.memcore/memcore.db] [--addr 127.0.0.1:8765] [--api-key ...]` (serves HTTP API + Inspector UI + Streamable HTTP MCP at `/mcp` with graceful `SIGINT`/`SIGTERM` shutdown)
-    - `memcore mcp [--db ...]` (runs MCP over `stdio` for Claude Code / Codex / OpenCode / Antigravity)
-    - `memcore add <content> [--type semantic] [--namespace default] [--project ...] [--importance 0.7]`
-    - `memcore recall <query> [--namespace default] [--limit 10] [--json]`
-    - `memcore forget <id>`
-    - `memcore block get|set|list ...`
-    - `memcore graph link|query ...`
+  - Single binary `memdock` with subcommands:
+    - `memdock serve [--db ~/.memdock/memdock.db] [--addr 127.0.0.1:8765] [--api-key ...]` (serves HTTP API + Inspector UI + Streamable HTTP MCP at `/mcp` with graceful `SIGINT`/`SIGTERM` shutdown)
+    - `memdock mcp [--db ...]` (runs MCP over `stdio` for Claude Code / Codex / OpenCode / Antigravity)
+    - `memdock add <content> [--type semantic] [--namespace default] [--project ...] [--importance 0.7]`
+    - `memdock recall <query> [--namespace default] [--limit 10] [--json]`
+    - `memdock forget <id>`
+    - `memdock block get|set|list ...`
+    - `memdock graph link|query ...`
 
-- [ ] **Step 1: Write failing CLI integration test in `cmd/memcore/main_test.go`**
+- [ ] **Step 1: Write failing CLI integration test in `cmd/memdock/main_test.go`**
 
 Run `run(ctx, args, stdout, stderr)` against a temp SQLite file:
 1. `add` a memory → `recall` returns it with score explanation.
@@ -442,10 +442,10 @@ Run `run(ctx, args, stdout, stderr)` against a temp SQLite file:
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `CGO_ENABLED=0 go test ./cmd/memcore -v`
+Run: `CGO_ENABLED=0 go test ./cmd/memdock -v`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `cmd/memcore/main.go`**
+- [ ] **Step 3: Implement `cmd/memdock/main.go`**
 
 Keep `main()` thin, delegating to testable `run(ctx context.Context, args []string, stdout, stderr io.Writer) error` using stdlib `flag.NewFlagSet` and `signal.NotifyContext`.
 
@@ -454,13 +454,13 @@ Keep `main()` thin, delegating to testable `run(ctx context.Context, args []stri
 Run:
 ```bash
 CGO_ENABLED=0 go test -race ./... 2>/dev/null || CGO_ENABLED=0 go test ./...
-CGO_ENABLED=0 go build -o bin/memcore ./cmd/memcore
+CGO_ENABLED=0 go build -o bin/memdock ./cmd/memdock
 ```
-Expected: All packages PASS, `bin/memcore` builds cleanly with zero CGO.
+Expected: All packages PASS, `bin/memdock` builds cleanly with zero CGO.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add cmd/memcore
-git commit -m "add memcore CLI entrypoint with serve, mcp, and direct memory commands"
+git add cmd/memdock
+git commit -m "add memdock CLI entrypoint with serve, mcp, and direct memory commands"
 ```

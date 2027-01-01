@@ -5,13 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
 )
 
 func TestBlockCreateUpdateAndOptimisticLock(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	scope := domain.Scope{Namespace: "default", Project: "memcore"}
+	scope := domain.Scope{Namespace: "default", Project: "memdock"}
 
 	b1, err := db.SetBlock(ctx, scope, "user_profile", "Prefers Go and SQLite", 500, 0)
 	if err != nil || b1.Version != 1 {

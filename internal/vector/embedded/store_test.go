@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector"
-	"github.com/fakhrulfaiz/agent-memory/internal/vector/embedded"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/vector/embedded"
 )
 
 func TestEmbeddedVectorStoreLifecycleAndDimensionGuard(t *testing.T) {

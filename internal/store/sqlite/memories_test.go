@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fakhrulfaiz/agent-memory/internal/domain"
-	"github.com/fakhrulfaiz/agent-memory/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 )
 
 func openTestDB(t *testing.T) *sqlite.DB {
@@ -25,7 +25,7 @@ func TestAddMemoryDedup(t *testing.T) {
 	ctx := context.Background()
 
 	m1, dedup, err := db.AddMemory(ctx, domain.Memory{
-		Scope:   domain.Scope{Namespace: "work", Project: "memcore"},
+		Scope:   domain.Scope{Namespace: "work", Project: "memdock"},
 		Type:    domain.MemorySemantic,
 		Content: "User prefers Go for backend services",
 	}, "")
@@ -35,7 +35,7 @@ func TestAddMemoryDedup(t *testing.T) {
 
 	// Same normalized content (different case/spacing) in same scope -> deduplicated.
 	m2, dedup, err := db.AddMemory(ctx, domain.Memory{
-		Scope:   domain.Scope{Namespace: "work", Project: "memcore"},
+		Scope:   domain.Scope{Namespace: "work", Project: "memdock"},
 		Type:    domain.MemorySemantic,
 		Content: "  user   prefers go for backend services ",
 	}, "")
@@ -45,7 +45,7 @@ func TestAddMemoryDedup(t *testing.T) {
 
 	// Same content in different namespace -> distinct row.
 	m3, dedup, err := db.AddMemory(ctx, domain.Memory{
-		Scope:   domain.Scope{Namespace: "personal", Project: "memcore"},
+		Scope:   domain.Scope{Namespace: "personal", Project: "memdock"},
 		Type:    domain.MemorySemantic,
 		Content: "User prefers Go for backend services",
 	}, "")
