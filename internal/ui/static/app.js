@@ -106,7 +106,7 @@
           ${m.metadata && Object.keys(m.metadata).length ? `<div class="item-meta" style="margin-top:6px"><span>meta: ${esc(JSON.stringify(m.metadata))}</span></div>` : ""}
           <div class="item-meta" id="hist-${esc(m.id)}" style="display:none;margin-top:6px;flex-direction:column;gap:4px"></div>
         </div>`).join("")
-      : `<div class="muted">No memories in namespace "${esc(ns())}".</div>`;
+      : `<div class="muted">No memories yet.</div>`;
 
     document.querySelectorAll("[data-edit-mem]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -179,7 +179,7 @@
           </div>
           <div class="item-body">${esc(b.content)}</div>
         </div>`).join("")
-      : `<div class="muted">No working blocks yet.</div>`;
+      : `<div class="muted">No blocks yet.</div>`;
 
     document.querySelectorAll("[data-edit-block]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -214,7 +214,7 @@
             ${ed.source_memory_id ? `<span>mem=${esc(ed.source_memory_id)}</span>` : ""}
           </div>
         </div>`).join("")
-      : `<div class="muted">No active edges in this view.</div>`;
+      : `<div class="muted">No edges.</div>`;
 
     document.querySelectorAll("[data-expire-edge]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -239,7 +239,7 @@
     const muted = styles.getPropertyValue("--muted-foreground").trim() || "#485069";
 
     if (!entities.length) {
-      svg.innerHTML = `<text x="450" y="200" text-anchor="middle" fill="${muted}" font-size="14">No entities yet — add an edge above</text>`;
+      svg.innerHTML = `<text x="450" y="200" text-anchor="middle" fill="${muted}" font-size="14">No entities</text>`;
       return;
     }
     const cx = 450, cy = 200, r = Math.min(148, 56 + entities.length * 14);
@@ -280,7 +280,7 @@
             <span>${esc(ev.detail_json)}</span>
           </div>
         </div>`).join("")
-      : `<div class="muted">No audit events recorded yet.</div>`;
+      : `<div class="muted">No events.</div>`;
   }
 
   $("add-mem-form").addEventListener("submit", async (e) => {
@@ -394,7 +394,7 @@
           </div>
           <div class="item-body">${esc(d.source_path)}</div>
         </div>`).join("")
-      : `<div class="muted">No Knowledge Base files indexed yet.</div>`;
+      : `<div class="muted">No documents.</div>`;
 
     document.querySelectorAll("[data-del-kb]").forEach((btn) => {
       btn.addEventListener("click", async () => {

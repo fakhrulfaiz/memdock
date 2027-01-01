@@ -76,20 +76,19 @@
             <div class="section-card">
               <div class="section-head">
                 <h2>Memories</h2>
-                <span class="muted">Episodic, semantic &amp; procedural</span>
               </div>
               <form id="add-mem-form" class="stack">
-                <textarea id="mem-content" class="field" rows="2" placeholder="Store a semantic fact, episodic event, or procedural rule..." required></textarea>
+                <textarea id="mem-content" class="field" rows="2" placeholder="Add memory..." required></textarea>
                 <div class="row">
                   <select id="mem-type" class="field">
                     <option value="semantic">semantic</option>
                     <option value="episodic">episodic</option>
                     <option value="procedural">procedural</option>
                   </select>
-                  <input id="mem-project" class="field" placeholder="project (optional)">
-                  <input id="mem-categories" class="field" placeholder="tags (comma-separated)">
-                  <input id="mem-importance" class="field narrow" type="number" min="0.1" max="1" step="0.1" value="0.7" title="Importance (0.1–1.0)">
-                  <button type="submit" class="btn primary">Remember</button>
+                  <input id="mem-project" class="field" placeholder="Project">
+                  <input id="mem-categories" class="field" placeholder="Tags">
+                  <input id="mem-importance" class="field narrow" type="number" min="0.1" max="1" step="0.1" value="0.7" title="Importance">
+                  <button type="submit" class="btn primary">Save</button>
                 </div>
               </form>
               <div id="mem-list" class="list"></div>
@@ -98,14 +97,13 @@
             <div class="section-card">
               <div class="section-head">
                 <h2>Working Blocks</h2>
-                <span class="muted">Pinned, always-loaded context</span>
               </div>
               <form id="set-block-form" class="stack">
                 <div class="row">
-                  <input id="block-label" class="field" placeholder="label (e.g. user_profile, project_rules)" required>
-                  <button type="submit" class="btn primary">Save Block</button>
+                  <input id="block-label" class="field" placeholder="Label" required>
+                  <button type="submit" class="btn primary">Save</button>
                 </div>
-                <textarea id="block-content" class="field" rows="3" placeholder="Always-loaded pinned working memory..." required></textarea>
+                <textarea id="block-content" class="field" rows="3" placeholder="Block content..." required></textarea>
               </form>
               <div id="block-list" class="list"></div>
             </div>
@@ -118,12 +116,12 @@
             <div class="row compact">
               <select id="pg-provider" class="field" style="max-width:170px">
                 <option value="openai">OpenAI-compatible</option>
-                <option value="ollama">Ollama (local)</option>
-                <option value="server">Server --llm</option>
+                <option value="ollama">Ollama</option>
+                <option value="server">Server LLM</option>
               </select>
-              <input id="pg-url" class="field" placeholder="Base URL (e.g. https://api.openai.com/v1 or http://127.0.0.1:11434)">
-              <input id="pg-model" class="field" placeholder="Model (e.g. gpt-4o-mini, deepseek-chat, llama3.2)">
-              <input id="pg-key" class="field" type="password" placeholder="API key (kept in browser session only)">
+              <input id="pg-url" class="field" placeholder="Base URL">
+              <input id="pg-model" class="field" placeholder="Model">
+              <input id="pg-key" class="field" type="password" placeholder="API key">
               <label class="muted" style="display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer">
                 <input id="pg-auto-recall" type="checkbox" checked> Auto-Recall
               </label>
@@ -134,49 +132,44 @@
           <div class="grid-2">
             <div class="section-card chat-card">
               <div class="section-head">
-                <h2>Memory Chat</h2>
-                <span class="muted">Tests live Working Blocks + recall + remember + graph_link</span>
+                <h2>Chat</h2>
               </div>
               <div id="pg-messages" class="chat-messages">
-                <div class="muted">Send a message — e.g. "Where does Alice live?" or "Remember that I prefer dark mode and Go."</div>
+                <div class="muted">No messages yet.</div>
               </div>
               <form id="pg-form" class="row compact" style="margin-top:10px">
-                <input id="pg-input" class="field" placeholder="Message the memory-enabled agent..." required>
+                <input id="pg-input" class="field" placeholder="Message..." required>
                 <button id="pg-send-btn" type="submit" class="btn primary">Send</button>
               </form>
             </div>
 
             <div class="section-card">
               <div class="section-head">
-                <h2>Live Memory Activity</h2>
-                <span class="muted">Blocks injected &amp; tool calls</span>
+                <h2>Activity</h2>
               </div>
               <div id="pg-trace" class="list">
-                <div class="muted">Tool calls (`recall`, `remember`, `block_set`, `graph_link`, `kb_search`) appear here as the agent runs.</div>
+                <div class="muted">No activity yet.</div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- TAB 3: Bi-Temporal Graph Explorer -->
+        <!-- TAB 3: Graph -->
         <section id="tab-graph" class="panel">
           <div class="section-card">
             <div class="section-head">
-              <div>
-                <h2>Bi-Temporal Knowledge Graph</h2>
-                <span class="muted">Entities, relations &amp; time-travel snapshots</span>
-              </div>
+              <h2>Graph</h2>
               <div class="row compact">
-                <input id="graph-asof" class="field" placeholder="as_of RFC3339 (blank = current)">
-                <button id="graph-load-btn" class="btn secondary" type="button">Load Graph</button>
+                <input id="graph-asof" class="field" placeholder="as_of (RFC3339)">
+                <button id="graph-load-btn" class="btn secondary" type="button">Load</button>
               </div>
             </div>
             <form id="add-link-form" class="row">
-              <input id="link-src" class="field" placeholder="Source entity (e.g. Alice)" required>
-              <input id="link-rel" class="field" placeholder="Relation (e.g. uses)" required>
-              <input id="link-dst" class="field" placeholder="Target entity (e.g. Go)" required>
-              <input id="link-mem" class="field" placeholder="Source memory ID (optional)">
-              <button type="submit" class="btn primary">Add Edge</button>
+              <input id="link-src" class="field" placeholder="Source" required>
+              <input id="link-rel" class="field" placeholder="Relation" required>
+              <input id="link-dst" class="field" placeholder="Target" required>
+              <input id="link-mem" class="field" placeholder="Memory ID">
+              <button type="submit" class="btn primary">Link</button>
             </form>
             <div class="graph-board">
               <svg id="graph-svg" viewBox="0 0 900 400"></svg>
@@ -185,28 +178,26 @@
           </div>
         </section>
 
-        <!-- TAB 3: Knowledge Base (Strictly Separated from Memory) -->
+        <!-- TAB 4: Knowledge Base -->
         <section id="tab-kb" class="panel">
           <div class="grid-2">
             <div class="section-card">
               <div class="section-head">
-                <h2>Indexed Documents</h2>
-                <span class="muted">Strictly separated from agent memories</span>
+                <h2>Documents</h2>
               </div>
               <form id="kb-index-form" class="row">
-                <input id="kb-path" class="field" placeholder="Allowed folder or file path (requires --kb-root)" required>
-                <button type="submit" class="btn primary">Index Path</button>
+                <input id="kb-path" class="field" placeholder="Folder or file path" required>
+                <button type="submit" class="btn primary">Index</button>
               </form>
               <div id="kb-doc-list" class="list"></div>
             </div>
 
             <div class="section-card">
               <div class="section-head">
-                <h2>Search Knowledge Base</h2>
-                <span class="muted">Heading-aware FTS5 BM25</span>
+                <h2>Search</h2>
               </div>
               <form id="kb-search-form" class="row">
-                <input id="kb-query" class="field" placeholder="Search indexed docs &amp; code..." required>
+                <input id="kb-query" class="field" placeholder="Search docs..." required>
                 <button type="submit" class="btn primary">Search</button>
               </form>
               <div id="kb-hits" class="list"></div>
@@ -214,50 +205,43 @@
           </div>
         </section>
 
-        <!-- TAB 4: Retrieval Score Debugger -->
+        <!-- TAB 5: Debugger -->
         <section id="tab-debugger" class="panel">
           <div class="section-card">
             <div class="section-head">
-              <div>
-                <h2>Retrieval Score Debugger</h2>
-                <span class="muted">BM25 + Semantic Vector + Graph PPR &rarr; RRF &rarr; Ebbinghaus Decay</span>
-              </div>
+              <h2>Debugger</h2>
             </div>
             <form id="debug-form" class="row">
-              <input id="debug-query" class="field" placeholder="Query (e.g. Alice Postgres or database)" required>
-              <input id="debug-asof" class="field" placeholder="as_of RFC3339 (optional)">
-              <button type="submit" class="btn primary">Recall &amp; Explain</button>
+              <input id="debug-query" class="field" placeholder="Query..." required>
+              <input id="debug-asof" class="field" placeholder="as_of (RFC3339)">
+              <button type="submit" class="btn primary">Recall</button>
             </form>
             <div id="debug-results" class="list"></div>
           </div>
         </section>
 
-        <!-- TAB 5: Benchmark Runner (Built-in + LoCoMo / LongMemEval) -->
+        <!-- TAB 6: Benchmark -->
         <section id="tab-bench" class="panel">
           <div class="section-card">
             <div class="section-head">
-              <div>
-                <h2>Memory Benchmark</h2>
-                <span class="muted">Run the built-in suite or upload a LoCoMo / LongMemEval JSON dataset</span>
-              </div>
-              <button id="bench-builtin-btn" class="btn primary" type="button">Run Built-in Suite</button>
+              <h2>Benchmark</h2>
+              <button id="bench-builtin-btn" class="btn primary" type="button">Run Built-in</button>
             </div>
             <form id="bench-upload-form" class="row">
               <input id="bench-file" class="field" type="file" accept=".json">
-              <input id="bench-max" class="field narrow" type="number" min="0" value="100" title="Max cases (0 = all)">
-              <button type="submit" class="btn secondary">Run Uploaded Dataset</button>
+              <input id="bench-max" class="field narrow" type="number" min="0" value="100" title="Max cases">
+              <button type="submit" class="btn secondary">Run Dataset</button>
             </form>
             <div id="bench-summary" class="score-grid" style="display:none"></div>
             <div id="bench-cases" class="list"></div>
           </div>
         </section>
 
-        <!-- TAB 6: Audit Timeline -->
+        <!-- TAB 7: Audit -->
         <section id="tab-audit" class="panel">
           <div class="section-card">
             <div class="section-head">
-              <h2>Audit Timeline</h2>
-              <span class="muted">Immutable memory mutation log</span>
+              <h2>Audit</h2>
             </div>
             <div id="audit-list" class="list"></div>
           </div>
