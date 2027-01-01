@@ -298,6 +298,47 @@ func (db *DB) ListMemories(ctx context.Context, f domain.MemoryFilter) ([]domain
 	return out, rows.Err()
 }
 
+// ListAllActiveMemories returns every non-expired memory across all namespaces (used by 'memcore reindex').
+func (db *DB) ListAllActiveMemories(ctx context.Context) ([]domain.Memory, error) {
+	rows, err := db.sql.QueryContext(ctx, `
+		SELECT id, namespace, scope_user, scope_project, scope_agent,
+		       mem_type, content, content_hash, summary, source_type, source_ref,
+		       importance, confidence, stability, access_count, last_accessed_at,
+		       valid_from, valid_to, created_at, expired_at
+		FROM memories
+		WHERE expired_at IS NULL
+		ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list all active memories: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Memory
+	for rows.Next() {
+		var (
+			m                                      domain.Memory
+			memType, lastAcc, validFrom, createdAt string
+			validTo, expiredAt                     sql.NullString
+		)
+		if err := rows.Scan(
+			&m.ID, &m.Scope.Namespace, &m.Scope.User, &m.Scope.Project, &m.Scope.Agent,
+			&memType, &m.Content, &m.ContentHash, &m.Summary, &m.SourceType, &m.SourceRef,
+			&m.Importance, &m.Confidence, &m.Stability, &m.AccessCount, &lastAcc,
+			&validFrom, &validTo, &createdAt, &expiredAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan active memory: %w", err)
+		}
+		m.Type = domain.MemoryType(memType)
+		m.LastAccessedAt = parseTime(lastAcc)
+		m.ValidFrom = parseTime(validFrom)
+		m.ValidTo = parseNullTime(validTo)
+		m.CreatedAt = parseTime(createdAt)
+		m.ExpiredAt = parseNullTime(expiredAt)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // ForgetMemory soft-expires a memory, removes it from FTS5, and records an EXPIRE audit event.
 func (db *DB) ForgetMemory(ctx context.Context, id, actor string) error {
 	now := time.Now().UTC()

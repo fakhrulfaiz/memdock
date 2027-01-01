@@ -8,16 +8,20 @@ import (
 	"time"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
 	"github.com/fakhrulfaiz/agent-memory/internal/graph"
+	"github.com/fakhrulfaiz/agent-memory/internal/vector"
 )
 
 const rrfK = 60.0
 
-// Engine coordinates multi-signal retrieval (Lexical FTS5 + Graph PPR + future VectorStore)
+// Engine coordinates multi-signal retrieval (Lexical FTS5 + Semantic Vector + Graph PPR)
 // and computes explainable ScoreBreakdowns.
 type Engine struct {
-	store domain.Store
-	now   func() time.Time
+	store    domain.Store
+	embedder embedder.Embedder
+	vectors  vector.Store
+	now      func() time.Time
 }
 
 // NewEngine creates a retrieval Engine backed by store.
@@ -26,6 +30,13 @@ func NewEngine(store domain.Store) *Engine {
 		store: store,
 		now:   func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// WithVector attaches an optional Embedder and VectorStore to enable 3-way hybrid retrieval.
+func (e *Engine) WithVector(emb embedder.Embedder, vs vector.Store) *Engine {
+	e.embedder = emb
+	e.vectors = vs
+	return e
 }
 
 // Recall executes hybrid retrieval (FTS5 BM25 + Entity-seeded Graph PPR -> RRF -> Ebbinghaus Decay).
@@ -55,7 +66,28 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		}
 	}
 
-	// 2. Graph signal (Entity seed match -> Personalized PageRank -> linked memories)
+	// 2. Semantic Vector signal (optional — active when Embedder + VectorStore are configured)
+	vectorScore := make(map[string]float64)
+	vectorRank := make(map[string]int)
+	if e.embedder != nil && e.vectors != nil && q.Query != "" {
+		vecs, err := e.embedder.Embed(ctx, []string{q.Query})
+		if err != nil {
+			return nil, fmt.Errorf("embed recall query: %w", err)
+		}
+		if len(vecs) == 1 && len(vecs[0]) > 0 {
+			vhits, err := e.vectors.Search(ctx, vecs[0], vector.Filter{Scope: q.Scope}, candidateLimit)
+			if err != nil {
+				return nil, fmt.Errorf("vector search: %w", err)
+			}
+			for _, vh := range vhits {
+				if vh.Score > 0 {
+					vectorScore[vh.ID] = vh.Score
+				}
+			}
+		}
+	}
+
+	// 3. Graph signal (Entity seed match -> Personalized PageRank -> linked memories)
 	graphPPR := make(map[string]float64)
 	graphRank := make(map[string]int)
 	seedEntities, err := e.store.FindEntitiesByQuery(ctx, q.Scope.Namespace, q.Query, 10)
@@ -84,10 +116,13 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		}
 	}
 
-	// 3. Load and filter all candidate memories BEFORE assigning graph ranks so excluded memories
+	// 4. Load and filter all candidate memories BEFORE assigning vector/graph ranks so excluded memories
 	//    never distort RRF ranks for valid hits.
-	candidateIDs := make(map[string]struct{}, len(lexicalRank)+len(graphPPR))
+	candidateIDs := make(map[string]struct{}, len(lexicalRank)+len(vectorScore)+len(graphPPR))
 	for id := range lexicalRank {
+		candidateIDs[id] = struct{}{}
+	}
+	for id := range vectorScore {
 		candidateIDs[id] = struct{}{}
 	}
 	for id, s := range graphPPR {
@@ -135,15 +170,32 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		eligible[id] = mem
 	}
 
-	// Assign graph ranks strictly among eligible memories.
-	type gItem struct {
+	// Assign vector ranks strictly among eligible memories.
+	type scoreItem struct {
 		id    string
 		score float64
 	}
-	var rankedGraph []gItem
+	var rankedVec []scoreItem
+	for id := range eligible {
+		if s, ok := vectorScore[id]; ok && s > 0 {
+			rankedVec = append(rankedVec, scoreItem{id: id, score: s})
+		}
+	}
+	sort.Slice(rankedVec, func(i, j int) bool {
+		if rankedVec[i].score != rankedVec[j].score {
+			return rankedVec[i].score > rankedVec[j].score
+		}
+		return rankedVec[i].id < rankedVec[j].id
+	})
+	for i, item := range rankedVec {
+		vectorRank[item.id] = i + 1
+	}
+
+	// Assign graph ranks strictly among eligible memories.
+	var rankedGraph []scoreItem
 	for id := range eligible {
 		if s := graphPPR[id]; s > 0 {
-			rankedGraph = append(rankedGraph, gItem{id: id, score: s})
+			rankedGraph = append(rankedGraph, scoreItem{id: id, score: s})
 		}
 	}
 	sort.Slice(rankedGraph, func(i, j int) bool {
@@ -164,10 +216,14 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	var results []domain.RecallResult
 	for id, mem := range eligible {
 		lr := lexicalRank[id]
+		vr := vectorRank[id]
 		gr := graphRank[id]
 		var rrf float64
 		if lr > 0 {
 			rrf += 1.0 / (rrfK + float64(lr))
+		}
+		if vr > 0 {
+			rrf += 1.0 / (rrfK + float64(vr))
 		}
 		if gr > 0 {
 			rrf += 1.0 / (rrfK + float64(gr))
@@ -181,6 +237,7 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 			Memory: mem,
 			Score: domain.ScoreBreakdown{
 				LexicalRank: lr,
+				VectorRank:  vr,
 				GraphRank:   gr,
 				GraphPPR:    graphPPR[id],
 				RRFScore:    rrf,
