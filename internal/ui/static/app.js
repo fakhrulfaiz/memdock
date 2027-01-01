@@ -64,6 +64,9 @@
       if (s.tier === "tier2_llm" && s.llm) {
         $("status-tier").textContent = `Tier 2 · LLM`;
         $("status-sub").textContent = `${s.llm.provider}/${s.llm.model}` + (s.vector_backend && s.vector_backend !== "none" ? ` · ${s.vector_backend}` : "");
+        if (!$("pg-key").value) {
+          $("pg-provider").value = "server";
+        }
       } else if (s.tier === "tier1_vector" && s.embedder) {
         $("status-tier").textContent = `Tier 1 · ${s.vector_backend}`;
         $("status-sub").textContent = `${s.embedder.provider}/${s.embedder.model}`;
