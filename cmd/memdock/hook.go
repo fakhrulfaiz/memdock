@@ -105,7 +105,7 @@ func runHookRecall(ctx context.Context, args []string, stdin io.Reader, stdout i
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
 	ns := fs.String("namespace", "default", "Namespace")
 	project := fs.String("project", "", "Optional project scope")
-	limit := fs.Int("limit", 5, "Max memories to inject")
+	limit := fs.Int("limit", 3, "Max memories to inject")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -133,7 +133,11 @@ func runHookRecall(ctx context.Context, args []string, stdin io.Reader, stdout i
 
 	fmt.Fprintln(stdout, "<memdock_recalled_memories>")
 	for _, h := range hits {
-		fmt.Fprintf(stdout, "- (%s) %s\n", h.Memory.Type, h.Memory.Content)
+		txt := strings.TrimSpace(h.Memory.Content)
+		if r := []rune(txt); len(r) > 280 {
+			txt = string(r[:280]) + "…"
+		}
+		fmt.Fprintf(stdout, "- (%s) %s\n", h.Memory.Type, txt)
 	}
 	fmt.Fprintln(stdout, "</memdock_recalled_memories>")
 	return nil
