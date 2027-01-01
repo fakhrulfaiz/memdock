@@ -281,7 +281,11 @@ func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int, op
 			}
 			evSet := make(map[string]struct{}, len(qa.Evidence))
 			for _, ev := range qa.Evidence {
-				evSet[strings.TrimSpace(ev)] = struct{}{}
+				for _, part := range strings.FieldsFunc(ev, func(r rune) bool { return r == ';' || r == ',' }) {
+					if id := strings.TrimSpace(part); id != "" {
+						evSet[id] = struct{}{}
+					}
+				}
 			}
 
 			start := time.Now()

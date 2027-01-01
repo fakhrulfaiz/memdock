@@ -68,6 +68,7 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	// 1. Lexical signal (SQLite FTS5 BM25 — includes expired rows when q.AsOf != nil for time-travel recall)
 	ftsExpr := SanitizeFTSQuery(q.Query)
 	lexicalRank := make(map[string]int)
+	lexicalBM25 := make(map[string]float64)
 	if ftsExpr != "" {
 		hits, err := e.store.SearchMemoriesFTS(ctx, q.Scope, q.Type, ftsExpr, q.AsOf != nil, candidateLimit)
 		if err != nil {
@@ -75,6 +76,12 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		}
 		for _, h := range hits {
 			lexicalRank[h.MemoryID] = h.Rank
+			// SQLite FTS5 bm25() is negative (more negative = stronger match).
+			if h.BM25 < 0 {
+				lexicalBM25[h.MemoryID] = -h.BM25
+			} else if h.BM25 > 0 {
+				lexicalBM25[h.MemoryID] = h.BM25
+			}
 		}
 	}
 
@@ -236,6 +243,18 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		graphRank[item.id] = i + 1
 	}
 
+	// Compute max BM25 and max PPR among eligible candidates for Convex Score Fusion.
+	var maxBM25, maxPPR float64
+	hasVector := len(rankedVec) > 0
+	for id := range eligible {
+		if s := lexicalBM25[id]; s > maxBM25 {
+			maxBM25 = s
+		}
+		if s := graphPPR[id]; s > maxPPR {
+			maxPPR = s
+		}
+	}
+
 	now := e.now()
 	if q.AsOf != nil {
 		now = *q.AsOf
@@ -246,31 +265,46 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		lr := lexicalRank[id]
 		vr := vectorRank[id]
 		gr := graphRank[id]
-		var rrf float64
+
+		var normBM25, vecCos, normPPR float64
 		if lr > 0 {
-			rrf += 1.0 / (rrfK + float64(lr))
+			if maxBM25 > 0 {
+				normBM25 = lexicalBM25[id] / maxBM25
+			} else {
+				normBM25 = 1.0 / (1.0 + float64(lr-1)*0.1)
+			}
 		}
 		if vr > 0 {
-			cos := vectorScore[id]
-			if cos < 0 {
-				cos = 0
+			vecCos = vectorScore[id]
+			if vecCos < 0 {
+				vecCos = 0
 			}
-			if cos > 1 {
-				cos = 1
+			if vecCos > 1 {
+				vecCos = 1
 			}
-			rrf += (1.0 / (rrfK + float64(vr))) * (0.5 + 0.5*cos)
 		}
-		if gr > 0 {
-			rrf += 1.0 / (rrfK + float64(gr))
+		if gr > 0 && maxPPR > 0 {
+			normPPR = graphPPR[id] / maxPPR
 		}
-		// Boost memories confirmed by both lexical and semantic signals.
-		if lr > 0 && vr > 0 {
-			rrf *= 1.15
+
+		// Convex Score Fusion (Bruch et al., ACM TOIS): preserves actual BM25 & cosine magnitudes
+		// so a high-confidence semantic match isn't drowned out by low-rank dual hits.
+		var fused float64
+		if hasVector {
+			fused = 0.35*normBM25 + 0.65*vecCos + 0.15*normPPR
+		} else {
+			// Tier 0 (no vector signal): RRF between BM25 and Graph PPR.
+			if lr > 0 {
+				fused += 1.0 / (rrfK + float64(lr))
+			}
+			if gr > 0 {
+				fused += 1.0 / (rrfK + float64(gr))
+			}
 		}
 
 		decay := EbbinghausDecay(mem.LastAccessedAt, now, mem.Stability)
 		importanceFactor := 0.5 + 0.5*mem.Importance
-		final := rrf * decay * importanceFactor * mem.Confidence
+		final := fused * decay * importanceFactor * mem.Confidence
 
 		results = append(results, domain.RecallResult{
 			Memory: mem,
@@ -279,7 +313,7 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 				VectorRank:  vr,
 				GraphRank:   gr,
 				GraphPPR:    graphPPR[id],
-				RRFScore:    rrf,
+				RRFScore:    fused,
 				DecayFactor: decay,
 				FinalScore:  final,
 			},
