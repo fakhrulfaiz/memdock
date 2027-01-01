@@ -1,0 +1,34 @@
+package domain
+
+import (
+	"context"
+	"time"
+)
+
+// Store defines the persistence contract implemented by sqlite (and future backends like postgres).
+// Keeping this interface in domain lets retrieval, api, mcp, and cli depend only on contracts.
+type Store interface {
+	// Memories
+	AddMemory(ctx context.Context, m Memory, supersedesID string) (Memory, bool, error)
+	GetMemory(ctx context.Context, id string) (Memory, error)
+	ListMemories(ctx context.Context, filter MemoryFilter) ([]Memory, error)
+	ForgetMemory(ctx context.Context, id, actor string) error
+	ReinforceMemory(ctx context.Context, id string) error
+	SearchMemoriesFTS(ctx context.Context, scope Scope, ftsQuery string, limit int) ([]LexicalHit, error)
+	ListEvents(ctx context.Context, memoryID string, limit int) ([]MemoryEvent, error)
+
+	// Working Blocks
+	GetBlock(ctx context.Context, scope Scope, label string) (WorkingBlock, error)
+	SetBlock(ctx context.Context, scope Scope, label, content string, maxChars, expectedVersion int) (WorkingBlock, error)
+	ListBlocks(ctx context.Context, scope Scope) ([]WorkingBlock, error)
+	DeleteBlock(ctx context.Context, scope Scope, label string) error
+
+	// Bi-Temporal Knowledge Graph
+	UpsertEntity(ctx context.Context, e Entity) (Entity, error)
+	AddEdge(ctx context.Context, edge Edge) (Edge, error)
+	ExpireEdge(ctx context.Context, edgeID string, validTo time.Time) error
+	QueryGraph(ctx context.Context, namespace string, asOf *time.Time) ([]Entity, []Edge, error)
+	FindEntitiesByQuery(ctx context.Context, namespace, query string, limit int) ([]Entity, error)
+
+	Close() error
+}
