@@ -169,6 +169,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runKB(ctx, rest, stdout)
 	case "bench":
 		return runBench(ctx, rest, stdout)
+	case "hook":
+		return runHook(ctx, rest, os.Stdin, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -192,7 +194,8 @@ Commands:
   reindex  Re-embed all active memories into the configured vector store
   reflect  Synthesize durable insights from recent memories (requires --llm)
   kb       Index, watch, list, or search local Knowledge Base folders (index | watch | list | search)
-  bench    Run the built-in LoCoMo / LongMemEval-style memory benchmark suite`)
+  bench    Run the built-in LoCoMo / LongMemEval-style memory benchmark suite
+  hook     Harness lifecycle hooks (session-start | recall | ingest | install <claude-code|agent-dock>)`)
 }
 
 func runServe(ctx context.Context, args []string, stdout io.Writer) error {
