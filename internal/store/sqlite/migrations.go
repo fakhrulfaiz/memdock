@@ -199,6 +199,34 @@ CREATE TABLE IF NOT EXISTS kb_embeddings (
 CREATE INDEX IF NOT EXISTS idx_kb_embeddings_ns ON kb_embeddings(namespace);
 `,
 	},
+	{
+		version: 5,
+		name:    "fts5_porter_stemming",
+		sql: `
+DROP TABLE IF EXISTS memories_fts;
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+	memory_id UNINDEXED,
+	namespace UNINDEXED,
+	content,
+	summary,
+	tokenize='porter unicode61'
+);
+INSERT INTO memories_fts (memory_id, namespace, content, summary)
+SELECT id, namespace, content, summary FROM memories;
+
+DROP TABLE IF EXISTS kb_chunks_fts;
+CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(
+	chunk_id UNINDEXED,
+	doc_id UNINDEXED,
+	namespace UNINDEXED,
+	heading,
+	text,
+	tokenize='porter unicode61'
+);
+INSERT INTO kb_chunks_fts (chunk_id, doc_id, namespace, heading, text)
+SELECT chunk_id, doc_id, namespace, heading, text FROM kb_chunks;
+`,
+	},
 }
 
 func (db *DB) migrate() error {

@@ -6,11 +6,30 @@ import (
 	"unicode"
 )
 
+var englishStopwords = map[string]struct{}{
+	"about": {}, "after": {}, "also": {}, "and": {}, "any": {}, "are": {},
+	"been": {}, "before": {}, "being": {}, "between": {}, "both": {}, "but": {},
+	"can": {}, "could": {}, "did": {}, "does": {}, "doing": {}, "done": {},
+	"for": {}, "from": {}, "had": {}, "has": {}, "have": {}, "having": {},
+	"her": {}, "here": {}, "hers": {}, "him": {}, "his": {}, "how": {},
+	"into": {}, "its": {}, "just": {}, "like": {}, "likely": {}, "more": {},
+	"most": {}, "not": {}, "now": {}, "off": {}, "once": {}, "only": {},
+	"other": {}, "our": {}, "out": {}, "over": {}, "own": {}, "she": {},
+	"should": {}, "some": {}, "still": {}, "such": {}, "than": {}, "that": {},
+	"the": {}, "their": {}, "them": {}, "then": {}, "there": {}, "these": {},
+	"they": {}, "this": {}, "those": {}, "through": {}, "too": {}, "under": {},
+	"until": {}, "very": {}, "was": {}, "were": {}, "what": {}, "when": {},
+	"where": {}, "which": {}, "while": {}, "who": {}, "whom": {}, "why": {},
+	"will": {}, "with": {}, "would": {}, "you": {}, "your": {},
+}
+
 // SanitizeFTSQuery converts arbitrary user/agent text into a safe SQLite FTS5 MATCH expression.
 // Every extracted token is wrapped in double quotes (with internal quotes escaped) and joined with OR,
 // preventing FTS5 syntax errors on operators like AND/OR/NOT, punctuation like C++, colons, or unbalanced quotes.
+// Common English stopwords are filtered unless every token in the query is a stopword.
 func SanitizeFTSQuery(raw string) string {
-	var tokens []string
+	var allTokens []string
+	var contentTokens []string
 	var cur strings.Builder
 
 	flush := func() {
@@ -27,7 +46,11 @@ func SanitizeFTSQuery(raw string) string {
 			}
 		}
 		escaped := strings.ReplaceAll(tok, `"`, `""`)
-		tokens = append(tokens, `"`+escaped+`"`)
+		quoted := `"` + escaped + `"`
+		allTokens = append(allTokens, quoted)
+		if _, isStop := englishStopwords[strings.ToLower(tok)]; !isStop {
+			contentTokens = append(contentTokens, quoted)
+		}
 	}
 
 	for _, r := range raw {
@@ -39,6 +62,10 @@ func SanitizeFTSQuery(raw string) string {
 	}
 	flush()
 
+	tokens := contentTokens
+	if len(tokens) == 0 {
+		tokens = allTokens
+	}
 	if len(tokens) == 0 {
 		return ""
 	}
