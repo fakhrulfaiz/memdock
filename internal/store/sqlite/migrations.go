@@ -119,6 +119,32 @@ CREATE TABLE IF NOT EXISTS memory_events (
 CREATE INDEX IF NOT EXISTS idx_memory_events_mem ON memory_events(memory_id);
 `,
 	},
+	{
+		version: 2,
+		name:    "vector_embeddings_and_metadata",
+		sql: `
+CREATE TABLE IF NOT EXISTS vector_meta (
+	collection TEXT PRIMARY KEY,
+	provider   TEXT NOT NULL,
+	model      TEXT NOT NULL,
+	dim        INTEGER NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+	memory_id     TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+	namespace     TEXT NOT NULL,
+	scope_user    TEXT NOT NULL DEFAULT '',
+	scope_project TEXT NOT NULL DEFAULT '',
+	scope_agent   TEXT NOT NULL DEFAULT '',
+	dim           INTEGER NOT NULL,
+	vector_blob   BLOB NOT NULL,
+	updated_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_embeddings_ns ON memory_embeddings(namespace);
+`,
+	},
 }
 
 func (db *DB) migrate() error {
