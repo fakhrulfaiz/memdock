@@ -1,18 +1,18 @@
 # memdock
 
-**A single-binary, CGO-free Go memory & knowledge engine for AI agents.**
+**A single-binary, zero-CGO Go memory & knowledge engine for AI agents.**
 
-`memdock` gives any AI agent or coding tool (**Claude Code, Codex, OpenCode, Cursor, Antigravity, Agentry, LangGraph, Vercel AI SDK, or custom apps**) durable, inspectable long-term memory in **one portable SQLite file** — with zero external databases required and zero LLM keys required to start.
+`memdock` gives any AI agent or coding tool (**Claude Code, Codex, OpenCode, Cursor, Antigravity, Agentry, Agent Dock, LangGraph, Vercel AI SDK, or custom apps**) durable, inspectable long-term memory in **one portable SQLite file** — with zero external databases required and zero LLM keys required to start.
 
 ```mermaid
 flowchart LR
-    A["Any Agent (MCP / HTTP / CLI)"] --> B["memdock (Single Go Binary)"]
+    A["Any Agent (MCP / Hooks / HTTP / SDK / CLI)"] --> B["memdock (Single Go Binary)"]
     B --> C["Working Blocks (Letta-style)"]
-    B --> D["Memories + FTS5 BM25 + Decay"]
+    B --> D["Memories + FTS5 Porter BM25 + Decay"]
     B --> E["Bi-Temporal Graph + Pure-Go PPR"]
-    B --> F["Pluggable VectorStore (SQLite+HNSW | Qdrant)"]
-    B --> G["Knowledge Base (Watched Local Folders)"]
-    B --> H["Embedded Inspector UI (//go:embed)"]
+    B --> F["Pluggable VectorStore (SQLite+HNSW | Qdrant | pgvector)"]
+    B --> G["Knowledge Base (Watched Folders: MD / Code / HTML / PDF)"]
+    B --> H["Embedded Inspector UI + Live Playground (//go:embed)"]
 ```
 
 ---
@@ -21,52 +21,75 @@ flowchart LR
 
 Most open-source AI memory engines (**Mem0, Zep/Graphiti, Letta, Cognee, Hindsight**) are Python stacks requiring 2–3 external databases (Neo4j + Qdrant + Postgres) and mandatory LLM calls on every write.
 
-`memdock` brings the strongest ideas from open-source systems and memory research into **one fast Go binary**:
+`memdock` brings the strongest ideas from open-source systems and memory research into **one fast, zero-CGO Go binary**:
 
-- **Zero-infra single binary:** Pure Go (`CGO_ENABLED=0`) using `modernc.org/sqlite` (WAL + FTS5). No Docker, no Python, no Node.
+- **Zero-infra single binary (`CGO_ENABLED=0`):** Pure Go using `modernc.org/sqlite` (WAL + FTS5 with Porter stemming + stopword filtering). No Docker, no Python, no Node, no C compiler.
 - **3-tier progressive capability:**
-  - **Tier 0 (Offline / Zero-API):** Lexical FTS5 BM25 + Bi-Temporal Knowledge Graph + HippoRAG-style Personalized PageRank + Ebbinghaus decay + Working Blocks.
-  - **Tier 1 (+ Embedder):** Plug in Ollama or OpenAI-compatible embeddings for **3-way Hybrid RRF** (`BM25 + Vector + Graph PPR`), backed by `embedded` SQLite+HNSW or external `qdrant`.
-  - **Tier 2 (+ LLM):** Plug in Ollama or OpenAI-compatible chat models for Mem0/Graphiti-style **async fact/entity extraction**, **bi-temporal contradiction superseding**, and Hindsight-style **reflection**.
-- **Strict Memory vs. Knowledge Base separation:** Agent memories (`memories`, `working_blocks`, `entities`, `edges`) live in separate tables from indexed local docs/code (`kb_documents`, `kb_chunks`).
-- **Explainable retrieval + Embedded Inspector UI:** Every `recall` returns a full `ScoreBreakdown` (`lexical_rank`, `vector_rank`, `graph_ppr`, `rrf_score`, `decay_factor`, `final_score`) inspectable in the built-in browser UI (`//go:embed`).
+  - **Tier 0 (Offline / Zero-API):** Lexical FTS5 BM25 + Bi-Temporal Knowledge Graph (`as_of` time travel) + HippoRAG-style Personalized PageRank + Ebbinghaus decay + Letta-style Working Blocks.
+  - **Tier 1 (+ Embedder):** Plug in Ollama or OpenAI-compatible embeddings for **3-way Hybrid RRF** (`BM25 + Vector + Graph PPR`), backed by `embedded` SQLite+HNSW, external `qdrant`, or Postgres `pgvector` — plus optional cosine near-duplicate guarding (`--dedup-threshold`).
+  - **Tier 2 (+ LLM):** Plug in Ollama or OpenAI-compatible chat models (OpenAI, DeepSeek, OpenRouter, etc.) for Mem0/Graphiti-style **async fact/entity extraction**, **bi-temporal contradiction superseding**, and scheduled Hindsight-style **reflection** (`--reflect-every`).
+- **Strict Memory vs. Knowledge Base separation:** Agent memories (`memories`, `working_blocks`, `entities`, `edges`) live in separate tables from indexed local docs/code (`kb_documents`, `kb_chunks`, `kb_embeddings`).
+- **Glass-box Inspector UI + Live Playground (`//go:embed`):**
+  - **Memories & Working Blocks** browser with SHA-256 dedup
+  - **Live Playground** with Auto-Recall toggle, inline tool-call pills, and cumulative memory activity trace
+  - **Interactive Bi-Temporal Graph** with `as_of` time-travel slider
+  - **Knowledge Base** tab (Markdown, code, HTML, PDF)
+  - **6-Column Retrieval Score Debugger** (`Lexical`, `Vector`, `Graph PPR`, `RRF`, `Decay`, `Final`)
+  - **Benchmark Runner** (built-in suite + LoCoMo / LongMemEval JSON upload)
+  - **Immutable Audit Timeline** (`ADD`, `SUPERSEDE`, `EXPIRE`)
 
 ---
 
 ## Quick Start
 
-### Build from source (Go 1.24+)
+### Install with Go (Go 1.24+)
+
+```bash
+CGO_ENABLED=0 go install github.com/fakhrulfaiz/memdock/cmd/memdock@latest
+```
+
+Or build from source:
 
 ```bash
 git clone https://github.com/fakhrulfaiz/memdock.git
 cd memdock
 CGO_ENABLED=0 go build -o bin/memdock ./cmd/memdock
+ln -sf "$PWD/bin/memdock" ~/.local/bin/memdock
 ```
 
-### Start the HTTP API, Inspector UI & Streamable MCP
+### Start the HTTP API, Inspector UI, Live Playground & Streamable MCP
 
 ```bash
-./bin/memdock serve --addr 127.0.0.1:8765
+memdock serve --addr 127.0.0.1:8765 --kb-root ./docs
 # Open http://127.0.0.1:8765 in your browser
 # Streamable HTTP MCP endpoint: http://127.0.0.1:8765/mcp
 ```
 
-### Connect to any MCP Coding Agent (stdio — zero server needed)
+---
 
-Add to Claude Code, Codex, OpenCode, Cursor, or Agentry MCP config:
+## Connecting to Agents & Harnesses (MCP + Hooks)
+
+`memdock` includes a built-in `hook` helper for **Claude Code** and **Agent Dock** harnesses:
+
+```bash
+memdock hook install claude-code   # Prints .mcp.json + .claude/settings.json hooks
+memdock hook install agent-dock    # Prints Agent Dock MCP + instructions.md + harness.yaml snippet
+```
+
+### MCP (`stdio` — zero server needed)
 
 ```json
 {
   "mcpServers": {
     "memdock": {
-      "command": "/path/to/bin/memdock",
+      "command": "memdock",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-Compact MCP tools exposed:
+Compact MCP tools exposed (9 tools):
 - `remember` — store `semantic`, `episodic`, or `procedural` memories with SHA-256 dedup & `supersedes_id`
 - `recall` — hybrid recall (BM25 + Vector + Graph PPR → RRF → Ebbinghaus decay) with optional `as_of` time travel
 - `forget` — soft-expire a memory while preserving the audit log
@@ -75,102 +98,59 @@ Compact MCP tools exposed:
 - `ingest_episode` — store raw transcripts (triggers async Tier-2 LLM extraction when `--llm` is configured)
 - `kb_search` — search indexed local Knowledge Base docs/code
 
+### Lifecycle Hooks (Auto-Recall with zero extra LLM round-trip)
+
+```bash
+memdock hook session-start          # Injects pinned Working Blocks (<memdock_working_blocks>)
+memdock hook recall --limit 5       # Reads JSON stdin {"prompt":"..."} or args -> top memories (~2ms)
+memdock hook ingest                 # Posts turn to live Tier-2 server (/v1/episodes) or SQLite offline
+```
+
 ---
 
-## CLI Examples
+## CLI Reference
 
 ```bash
 # Store & recall memories
-./bin/memdock add "Alice maintains Payments which runs on Postgres 17"
-./bin/memdock recall "Alice"
+memdock add "Alice maintains Payments which runs on Postgres 17"
+memdock recall "Alice"
 
 # Working blocks (always-loaded context)
-./bin/memdock block set user_profile "Prefers Go and SQLite"
-./bin/memdock block get user_profile
+memdock block set user_profile "Prefers Go and SQLite"
+memdock block get user_profile
 
 # Bi-temporal knowledge graph
-./bin/memdock graph link Alice maintains Payments
-./bin/memdock graph link Payments uses Postgres
-./bin/memdock graph query
+memdock graph link Alice maintains Payments
+memdock graph link Payments uses Postgres
+memdock graph query
 
-# Local Knowledge Base (strictly separated from Memory; supports .md, .txt, code, .html, .pdf)
-./bin/memdock kb index ./docs
-./bin/memdock kb search "Personalized PageRank"
-./bin/memdock kb reindex --embedder ollama --embed-model nomic-embed-text
-./bin/memdock kb watch ./docs
+# Local Knowledge Base (strictly separated from Memory; .md, .txt, code, .html, .pdf)
+memdock kb index ./docs
+memdock kb search "Personalized PageRank"
+memdock kb reindex --embedder ollama --embed-model nomic-embed-text
+memdock kb watch ./docs
 
-# Tier 1: Enable semantic vectors (Ollama or OpenAI-compatible; embedded, Qdrant, or Postgres pgvector)
-./bin/memdock reindex --embedder ollama --embed-model nomic-embed-text
-./bin/memdock serve   --embedder ollama --embed-model nomic-embed-text --vector embedded --dedup-threshold 0.92
-./bin/memdock serve   --embedder openai --embed-key "$OPENAI_API_KEY" --vector pgvector --pg-dsn "$MEMDOCK_PG_DSN"
+# Tier 1: Semantic vectors (Ollama or OpenAI-compatible; embedded, Qdrant, or Postgres pgvector)
+memdock reindex --embedder ollama --embed-model nomic-embed-text
+memdock serve   --embedder ollama --embed-model nomic-embed-text --vector embedded --dedup-threshold 0.92
+memdock serve   --embedder openai --embed-key "$OPENAI_API_KEY" --vector qdrant --qdrant-url http://127.0.0.1:6333
+memdock serve   --embedder openai --embed-key "$OPENAI_API_KEY" --vector pgvector --pg-dsn "$MEMDOCK_PG_DSN"
 
-# Tier 2: Enable async LLM extraction + scheduled Hindsight reflection
-./bin/memdock serve   --llm ollama --llm-model llama3.2 --reflect-every 24h --embedder ollama --embed-model nomic-embed-text
-./bin/memdock reflect --llm ollama --llm-model llama3.2
+# Tier 2: Async LLM extraction + scheduled Hindsight reflection
+memdock serve   --llm openai --llm-url https://api.deepseek.com/v1 --llm-model deepseek-chat --llm-key "$DEEPSEEK_API_KEY" --reflect-every 24h
+memdock reflect --llm ollama --llm-model llama3.2
 
 # Run built-in or external LoCoMo / LongMemEval JSON benchmarks
-./bin/memdock bench
-./bin/memdock bench --dataset locomo10.json --json
-./bin/memdock bench --dataset longmemeval_s.json --max 100
+memdock bench
+memdock bench --dataset locomo10.json --json
+memdock bench --dataset longmemeval_oracle.json --max 100
 ```
-
----
-
-## HTTP API
-
-| Method | Path | Purpose |
-| :--- | :--- | :--- |
-| `GET` | `/` | Embedded Inspector UI (Memories & Blocks, Graph, Knowledge Base, Score Debugger, Audit) |
-| `GET` | `/v1/status` | Active tier (`tier0`, `tier1_vector`, `tier2_llm`), embedder, LLM, and vector backend |
-| `POST / GET` | `/v1/memories` | Store (with SHA-256 dedup & `supersedes_id`) or list scoped memories |
-| `DELETE` | `/v1/memories/{id}` | Soft-expire a memory and log `EXPIRE` |
-| `POST` | `/v1/recall` | Hybrid recall with explainable `ScoreBreakdown` and optional `as_of` |
-| `GET / PUT / DELETE` | `/v1/blocks/{label}` | Pinned Working Blocks with optimistic versioning & `max_chars` |
-| `POST / GET` | `/v1/graph/link`, `/v1/graph` | Bi-temporal entity/edge writes & `as_of` snapshots |
-| `POST` | `/v1/graph/edges/{id}/expire` | Close an edge's `[valid_from, valid_to)` validity window |
-| `POST` | `/v1/episodes`, `/v1/reflect` | Tier-2 async episode extraction & Hindsight reflection |
-| `GET / POST / DELETE` | `/v1/kb/documents`, `/v1/kb/index`, `/v1/kb/search` | Knowledge Base management (HTTP indexing requires `--kb-root`) |
-| `POST` | `/v1/mem0/memories`, `/v1/mem0/memories/search` | Thin Mem0-compatible drop-in shim |
-| `GET` | `/v1/events`, `/v1/events/stream` | Immutable audit log & live SSE event stream |
-| `*` | `/mcp` | Stateless Streamable HTTP MCP endpoint |
-
-Set `--api-key <token>` (or `MEMDOCK_API_KEY`) to require `Authorization: Bearer <token>` on `/v1/*` and `/mcp`.
-
----
-
-## Built-In Benchmark
-
-```text
-$ ./bin/memdock bench
-memdock benchmark: 6/6 passed | Recall@5=100% | MRR=0.71 | Abstention=100% | p50=659µs p95=707µs
-  [PASS] single_hop             rank=1 (659µs)
-  [PASS] multi_hop_ppr          rank=3 (545µs)
-  [PASS] contradiction_current  rank=2 (874µs)
-  [PASS] temporal_as_of         rank=1 (706µs)
-  [PASS] namespace_isolation    rank=0 (245µs)
-  [PASS] abstention             rank=0 (297µs)
-```
-
----
-
-## Comparison with Open-Source Alternatives
-
-| Feature | **memdock** | Mem0 / OpenMemory | Zep / Graphiti | Letta | QMD |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Runtime** | Single Go binary (CGO-free) | Python + Qdrant + Neo4j | Python + Neo4j/FalkorDB | Python + Postgres | TS + SQLite |
-| **Zero-LLM Core** | Yes (BM25 + Graph PPR + Blocks) | No (LLM on write) | No (LLM on write) | Agent runtime | Yes (docs only) |
-| **Bi-Temporal Graph** | Yes (`as_of` time-travel) | Partial (overwrites) | Yes | No | No |
-| **Multi-Hop Graph PPR** | Yes (pure Go) | No | Traversal | No | No |
-| **Working Blocks** | Yes (versioned) | No | No | Yes | No |
-| **Local Knowledge Base** | Yes (strictly separated) | No | No | Archival | Yes |
-| **Pluggable Vector Store** | Embedded SQLite+HNSW + Qdrant + pgvector | Qdrant/Chroma/etc. | Neo4j/FalkorDB | pgvector | SQLite |
-| **Embedded Inspector UI** | Yes (Memories, Graph, KB, Score Debugger) | Separate React app | Cloud / separate | Web UI | CLI |
 
 ---
 
 ## Zero-Dependency SDKs (Python & TypeScript)
 
-Both SDKs live in this repo and have **zero external runtime dependencies** (stdlib `urllib` in Python, built-in `fetch` in TypeScript/Node/Bun/Deno):
+Both SDKs live in this repo and have **zero external runtime dependencies** (stdlib `urllib` in Python, built-in `fetch` in TypeScript/Node 18+/Bun/Deno):
 
 ```python
 # sdk/python (pip install -e ./sdk/python)
@@ -191,6 +171,60 @@ await m.remember("Alice maintains Payments");
 await m.graphLink("Alice", "maintains", "Payments");
 const hits = await m.recall("Alice");
 ```
+
+---
+
+## HTTP API
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/` | Embedded Inspector UI (Memories, Playground, Graph, KB, Score Debugger, Benchmark, Audit) |
+| `GET` | `/v1/status` | Active tier (`tier0`, `tier1_vector`, `tier2_llm`), embedder, LLM, and vector backend |
+| `POST / GET` | `/v1/memories` | Store (with SHA-256 + optional cosine dedup & `supersedes_id`) or list scoped memories |
+| `DELETE` | `/v1/memories/{id}` | Soft-expire a memory and log `EXPIRE` |
+| `POST` | `/v1/recall` | Hybrid recall with explainable `ScoreBreakdown` and optional `as_of` |
+| `GET / PUT / DELETE` | `/v1/blocks/{label}` | Pinned Working Blocks with optimistic versioning & `max_chars` |
+| `POST / GET` | `/v1/graph/link`, `/v1/graph` | Bi-temporal entity/edge writes & `as_of` snapshots |
+| `POST` | `/v1/graph/edges/{id}/expire` | Close an edge's `[valid_from, valid_to)` validity window |
+| `POST` | `/v1/episodes`, `/v1/reflect` | Tier-2 async episode extraction & Hindsight reflection |
+| `POST` | `/v1/playground/chat` | Live memory-enabled tool-calling chat with optional `auto_recall` |
+| `POST` | `/v1/bench` | Run built-in suite or uploaded LoCoMo / LongMemEval JSON dataset |
+| `GET / POST / DELETE` | `/v1/kb/documents`, `/v1/kb/index`, `/v1/kb/search` | Knowledge Base management (HTTP indexing requires `--kb-root`) |
+| `POST` | `/v1/mem0/memories`, `/v1/mem0/memories/search` | Thin Mem0-compatible drop-in shim |
+| `GET` | `/v1/events`, `/v1/events/stream` | Immutable audit log & live SSE event stream |
+| `*` | `/mcp` | Stateless Streamable HTTP MCP endpoint |
+
+Set `--api-key <token>` (or `MEMDOCK_API_KEY`) to require `Authorization: Bearer <token>` on `/v1/*` and `/mcp`.
+
+---
+
+## Benchmarks (Tier 0 — Zero Embeddings, Zero LLM)
+
+### Built-in Suite (`memdock bench`)
+```text
+memdock benchmark [builtin]: 6/6 passed | Recall@1=50% | Recall@5=100% | MRR=0.71 | Abstention=100% | p50=779µs p95=1.12ms
+```
+
+### Real LoCoMo (`locomo10.json`, 200 questions, raw un-extracted dialogue)
+```text
+memdock benchmark [locomo]: 114/200 passed | Recall@1=36% | Recall@5=57% | MRR=0.43 | p50=2.51ms p95=3.39ms
+```
+*(Enable Tier 1 embeddings and/or Tier 2 LLM extraction for semantic paraphrase recall.)*
+
+---
+
+## Comparison with Open-Source Alternatives
+
+| Feature | **memdock** | Mem0 / OpenMemory | Zep / Graphiti | Letta | QMD |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Runtime** | Single Go binary (`CGO_ENABLED=0`) | Python + Qdrant + Neo4j | Python + Neo4j/FalkorDB | Python + Postgres | TS + SQLite |
+| **Zero-LLM Core** | Yes (BM25 + Graph PPR + Blocks) | No (LLM on write) | No (LLM on write) | Agent runtime | Yes (docs only) |
+| **Bi-Temporal Graph** | Yes (`as_of` time-travel) | Partial (overwrites) | Yes | No | No |
+| **Multi-Hop Graph PPR** | Yes (pure Go) | No | Traversal | No | No |
+| **Working Blocks** | Yes (versioned) | No | No | Yes | No |
+| **Local Knowledge Base** | Yes (strictly separated) | No | No | Archival | Yes |
+| **Pluggable Vector Store** | Embedded SQLite+HNSW, Qdrant, pgvector | Qdrant/Chroma/etc. | Neo4j/FalkorDB | pgvector | SQLite |
+| **Embedded Inspector UI** | Yes (Playground, Graph, KB, Debugger, Bench) | Separate React app | Cloud / separate | Web UI | CLI |
 
 ---
 
