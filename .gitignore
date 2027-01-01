@@ -3,3 +3,7 @@ bin/
 *.db-wal
 *.db-shm
 .DS_Store
+__pycache__/
+*.pyc
+sdk/ts/dist/
+
