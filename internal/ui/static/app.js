@@ -455,6 +455,29 @@
 
   // Playground state
   let pgHistory = [];
+  let pgTurnTraces = []; // cumulative trace per turn so earlier tool calls stay visible
+
+  function summarizeToolEvent(ev) {
+    try {
+      const args = JSON.parse(ev.arguments || "{}");
+      const res = JSON.parse(ev.result || "{}");
+      switch (ev.tool) {
+        case "recall":
+          return `recall("${args.query || ""}") → ${Array.isArray(res) ? res.length : 0} hits`;
+        case "remember":
+          return args.supersedes_id ? `remember (superseded old)` : `remember("${String(args.content || "").slice(0, 36)}")`;
+        case "graph_link":
+          return `graph: ${args.source} → ${args.relation} → ${args.target}`;
+        case "block_set":
+          return `block_set(${args.label})`;
+        case "forget":
+          return `forget(${args.id})`;
+        case "kb_search":
+          return `kb_search("${args.query || ""}") → ${Array.isArray(res) ? res.length : 0} chunks`;
+      }
+    } catch (_) {}
+    return ev.tool;
+  }
 
   function renderPGMessages() {
     const box = $("pg-messages");
@@ -462,38 +485,62 @@
       box.innerHTML = `<div class="muted">Send a message — e.g. "Where does Alice live?" or "Remember that I prefer dark mode and Go."</div>`;
       return;
     }
-    box.innerHTML = pgHistory.map((m) => `<div class="bubble ${esc(m.role)}">${esc(m.content)}</div>`).join("");
+    let html = "";
+    let turnIdx = 0;
+    for (const m of pgHistory) {
+      if (m.role === "assistant") {
+        const t = pgTurnTraces[turnIdx];
+        if (t && t.trace && t.trace.length) {
+          html += `<div class="turn-tools">${t.trace.map((ev) => `<span class="tool-chip">${esc(summarizeToolEvent(ev))} · ${ev.duration_ms}ms</span>`).join("")}</div>`;
+        }
+        turnIdx++;
+      }
+      html += `<div class="bubble ${esc(m.role)}">${esc(m.content)}</div>`;
+    }
+    box.innerHTML = html;
     box.scrollTop = box.scrollHeight;
   }
 
-  function renderPGTrace(res) {
-    const blocks = res.blocks_injected || [];
-    const trace = res.trace || [];
+  function renderPGTrace() {
+    if (!pgTurnTraces.length) {
+      $("pg-trace").innerHTML = `<div class="muted">Tool calls (recall, remember, block_set, graph_link, kb_search) appear here as the agent runs.</div>`;
+      return;
+    }
+    const latest = pgTurnTraces[pgTurnTraces.length - 1];
+    const blocks = latest.blocks_injected || [];
     let html = "";
     if (blocks.length) {
       html += `<div class="item"><div class="item-meta"><span class="pill">Working Blocks Injected (${blocks.length})</span></div><div class="item-body" style="margin-top:4px">${blocks.map((b) => `<strong>${esc(b.label)}</strong>: ${esc(b.content)}`).join("<br>")}</div></div>`;
     }
-    if (trace.length) {
-      html += trace.map((ev) => `
-        <div class="item">
-          <div class="item-head">
-            <div class="item-meta">
-              <span class="pill">${esc(ev.tool)}</span>
-              <span>${ev.duration_ms}ms</span>
-              ${ev.error ? `<span class="pill" style="color:var(--destructive)">error</span>` : ""}
+    for (let i = pgTurnTraces.length - 1; i >= 0; i--) {
+      const turn = pgTurnTraces[i];
+      if (!turn.trace || !turn.trace.length) continue;
+      for (const ev of turn.trace) {
+        html += `
+          <div class="item">
+            <div class="item-head">
+              <div class="item-meta">
+                <span class="pill">Turn ${i + 1}</span>
+                <span class="pill">${esc(ev.tool)}</span>
+                <span>${ev.duration_ms}ms</span>
+                ${ev.error ? `<span class="pill" style="color:var(--destructive)">error</span>` : ""}
+              </div>
             </div>
-          </div>
-          <pre class="trace-pre">${esc(ev.arguments)}</pre>
-          <pre class="trace-pre">${esc(ev.error || ev.result)}</pre>
-        </div>`).join("");
-    } else {
-      html += `<div class="muted">No memory tool calls triggered on this turn.</div>`;
+            <div class="item-body" style="font-size:12.5px">${esc(summarizeToolEvent(ev))}</div>
+            <details class="trace-details">
+              <summary>Inspect raw JSON</summary>
+              <pre class="trace-pre">${esc(ev.arguments)}</pre>
+              <pre class="trace-pre">${esc(ev.error || ev.result)}</pre>
+            </details>
+          </div>`;
+      }
     }
-    $("pg-trace").innerHTML = html;
+    $("pg-trace").innerHTML = html || `<div class="muted">No memory tool calls triggered yet in this chat.</div>`;
   }
 
   $("pg-clear-btn").addEventListener("click", () => {
     pgHistory = [];
+    pgTurnTraces = [];
     renderPGMessages();
     $("pg-trace").innerHTML = `<div class="muted">Chat cleared. Memories &amp; Working Blocks remain persisted!</div>`;
   });
@@ -520,9 +567,10 @@
           api_key: $("pg-key").value.trim(),
         }),
       });
+      pgTurnTraces.push(res);
       pgHistory.push({ role: "assistant", content: res.reply || "(empty reply)" });
       renderPGMessages();
-      renderPGTrace(res);
+      renderPGTrace();
       loadMemories();
       loadBlocks();
       loadAudit();

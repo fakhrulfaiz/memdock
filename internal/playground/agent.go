@@ -62,9 +62,10 @@ func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Sco
 	var sys strings.Builder
 	sys.WriteString("You are a helpful AI assistant connected to memdock, a persistent memory and knowledge engine.\n")
 	sys.WriteString("Guidelines:\n")
+	sys.WriteString("- Reply naturally and concisely. NEVER mention internal memory IDs (like mem_... or edg_...) or tool names in your reply to the user.\n")
 	sys.WriteString("- Call `recall` before answering questions about past facts, people, projects, or preferences.\n")
 	sys.WriteString("- Call `kb_search` when the user asks about local indexed documentation or code.\n")
-	sys.WriteString("- When the user shares a lasting preference, decision, or update, call `remember` (passing `supersedes_id` if replacing an older memory) and `graph_link` for entity relationships.\n")
+	sys.WriteString("- When the user shares a lasting preference, decision, or update, first check existing memories with `recall`, then call `remember` (passing `supersedes_id` if replacing an older memory) and `graph_link` for entity relationships.\n")
 	sys.WriteString("- Use `block_set` to update pinned working blocks like `user_profile` or `project_rules`.\n")
 	if len(blocks) > 0 {
 		sys.WriteString("\nPINNED WORKING BLOCKS:\n")
