@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memcore — Agent Memory Inspector</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>memcore</strong>
+      <span class="sub">Agent Memory Inspector</span>
+    </div>
+    <div class="controls">
+      <label class="field-inline">
+        Namespace
+        <input id="ns-input" value="default" placeholder="default">
+      </label>
+      <button id="refresh-btn" class="btn">Refresh</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="memories" role="tab">Memories &amp; Blocks</button>
+    <button class="tab" data-tab="graph" role="tab">Graph</button>
+    <button class="tab" data-tab="debugger" role="tab">Debugger</button>
+    <button class="tab" data-tab="audit" role="tab">Audit</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: Memories & Working Blocks -->
+    <section id="tab-memories" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>Memories</h2>
+            <span id="mem-count" class="badge">0</span>
+          </div>
+          <form id="add-mem-form" class="stack">
+            <textarea id="mem-content" rows="2" placeholder="Store a semantic fact, episodic event, or procedural rule..." required></textarea>
+            <div class="row">
+              <select id="mem-type">
+                <option value="semantic">semantic</option>
+                <option value="episodic">episodic</option>
+                <option value="procedural">procedural</option>
+              </select>
+              <input id="mem-project" placeholder="project (optional)">
+              <input id="mem-importance" type="number" min="0.1" max="1" step="0.1" value="0.7" title="Importance (0.1-1.0)">
+              <button type="submit" class="btn primary">Remember</button>
+            </div>
+          </form>
+          <div id="mem-list" class="list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Working Blocks</h2>
+            <span id="block-count" class="badge">0</span>
+          </div>
+          <form id="set-block-form" class="stack">
+            <div class="row">
+              <input id="block-label" placeholder="label (e.g. user_profile, project_rules)" required>
+              <button type="submit" class="btn primary">Save Block</button>
+            </div>
+            <textarea id="block-content" rows="3" placeholder="Always-loaded pinned working memory..." required></textarea>
+          </form>
+          <div id="block-list" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Bi-Temporal Graph Explorer -->
+    <section id="tab-graph" class="panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Bi-Temporal Knowledge Graph</h2>
+          <div class="row">
+            <input id="graph-asof" placeholder="as_of RFC3339 (blank = current)">
+            <button id="graph-load-btn" class="btn">Load Graph</button>
+          </div>
+        </div>
+        <form id="add-link-form" class="row">
+          <input id="link-src" placeholder="Source entity (e.g. Alice)" required>
+          <input id="link-rel" placeholder="Relation (e.g. uses)" required>
+          <input id="link-dst" placeholder="Target entity (e.g. Go)" required>
+          <input id="link-mem" placeholder="Source memory ID (optional)">
+          <button type="submit" class="btn primary">Add Edge</button>
+        </form>
+        <div class="graph-wrap">
+          <svg id="graph-svg" viewBox="0 0 900 420"></svg>
+        </div>
+        <div id="graph-edges" class="list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Retrieval Score Debugger -->
+    <section id="tab-debugger" class="panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Retrieval Score Debugger</h2>
+          <span class="muted">BM25 + Graph PPR &rarr; RRF &rarr; Ebbinghaus Decay</span>
+        </div>
+        <form id="debug-form" class="row">
+          <input id="debug-query" placeholder="Query (e.g. Alice Postgres or C++ template)" required>
+          <input id="debug-asof" placeholder="as_of RFC3339 (optional)">
+          <button type="submit" class="btn primary">Recall &amp; Explain</button>
+        </form>
+        <div id="debug-results" class="list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Audit Timeline -->
+    <section id="tab-audit" class="panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Audit Timeline</h2>
+          <span id="audit-count" class="badge">0</span>
+        </div>
+        <div id="audit-list" class="list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

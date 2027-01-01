@@ -1,0 +1,133 @@
+// Package api exposes memcore's native REST API, thin Mem0-compat shim, SSE live events, and embedded Inspector UI.
+package api
+
+import (
+	"crypto/subtle"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
+	"github.com/fakhrulfaiz/agent-memory/internal/ui"
+)
+
+// Options configures the HTTP handler.
+type Options struct {
+	// APIKey, when non-empty, requires "Authorization: Bearer <APIKey>" on /v1/* routes.
+	APIKey string
+	// MCPHandler, when non-nil, is mounted at /mcp (Streamable HTTP MCP).
+	MCPHandler http.Handler
+}
+
+type sseHub struct {
+	mu      sync.Mutex
+	clients map[chan []byte]struct{}
+}
+
+func newSSEHub() *sseHub {
+	return &sseHub{clients: make(map[chan []byte]struct{})}
+}
+
+func (h *sseHub) subscribe() chan []byte {
+	ch := make(chan []byte, 16)
+	h.mu.Lock()
+	h.clients[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch
+}
+
+func (h *sseHub) unsubscribe(ch chan []byte) {
+	h.mu.Lock()
+	delete(h.clients, ch)
+	h.mu.Unlock()
+	close(ch)
+}
+
+func (h *sseHub) publish(payload []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.clients {
+		select {
+		case ch <- payload:
+		default: // drop slow subscriber rather than blocking writes
+		}
+	}
+}
+
+type server struct {
+	store  domain.Store
+	engine *retrieval.Engine
+	opts   Options
+	hub    *sseHub
+}
+
+// NewHandler wires all HTTP routes (UI, native REST, Mem0 shim, SSE, and optional /mcp) onto a Go 1.22+ ServeMux.
+func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http.Handler {
+	s := &server{
+		store:  store,
+		engine: engine,
+		opts:   opts,
+		hub:    newSSEHub(),
+	}
+
+	mux := http.NewServeMux()
+
+	// Embedded Inspector UI & static assets
+	uiHandler := ui.Handler()
+	mux.Handle("GET /{$}", uiHandler)
+	mux.Handle("GET /static/", uiHandler)
+
+	// Health check (always public)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	// Native REST API (/v1/*)
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("POST /v1/memories", s.handleAddMemory)
+	apiMux.HandleFunc("GET /v1/memories", s.handleListMemories)
+	apiMux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
+	apiMux.HandleFunc("DELETE /v1/memories/{id}", s.handleForgetMemory)
+
+	apiMux.HandleFunc("POST /v1/recall", s.handleRecall)
+
+	apiMux.HandleFunc("GET /v1/blocks", s.handleListBlocks)
+	apiMux.HandleFunc("GET /v1/blocks/{label}", s.handleGetBlock)
+	apiMux.HandleFunc("PUT /v1/blocks/{label}", s.handleSetBlock)
+	apiMux.HandleFunc("DELETE /v1/blocks/{label}", s.handleDeleteBlock)
+
+	apiMux.HandleFunc("POST /v1/graph/link", s.handleGraphLink)
+	apiMux.HandleFunc("POST /v1/graph/edges/{id}/expire", s.handleExpireEdge)
+	apiMux.HandleFunc("GET /v1/graph", s.handleQueryGraph)
+
+	apiMux.HandleFunc("GET /v1/events", s.handleListEvents)
+	apiMux.HandleFunc("GET /v1/events/stream", s.handleEventsSSE)
+
+	// Thin Mem0-compatible shim
+	apiMux.HandleFunc("POST /v1/mem0/memories", s.handleMem0Add)
+	apiMux.HandleFunc("POST /v1/mem0/memories/search", s.handleMem0Search)
+
+	mux.Handle("/v1/", s.authMiddleware(apiMux))
+
+	if opts.MCPHandler != nil {
+		mux.Handle("/mcp", s.authMiddleware(opts.MCPHandler))
+	}
+
+	return mux
+}
+
+func (s *server) authMiddleware(next http.Handler) http.Handler {
+	if s.opts.APIKey == "" {
+		return next
+	}
+	want := []byte(s.opts.APIKey)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if got == r.Header.Get("Authorization") || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
+			writeError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
