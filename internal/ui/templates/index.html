@@ -60,6 +60,7 @@
           <button class="tab" data-tab="graph" role="tab">Graph</button>
           <button class="tab" data-tab="kb" role="tab">Knowledge Base</button>
           <button class="tab" data-tab="debugger" role="tab">Debugger</button>
+          <button class="tab" data-tab="bench" role="tab">Benchmark</button>
           <button class="tab" data-tab="audit" role="tab">Audit</button>
         </nav>
         <div class="head-meta">
@@ -183,7 +184,27 @@
           </div>
         </section>
 
-        <!-- TAB 4: Audit Timeline -->
+        <!-- TAB 5: Benchmark Runner (Built-in + LoCoMo / LongMemEval) -->
+        <section id="tab-bench" class="panel">
+          <div class="section-card">
+            <div class="section-head">
+              <div>
+                <h2>Memory Benchmark</h2>
+                <span class="muted">Run the built-in suite or upload a LoCoMo / LongMemEval JSON dataset</span>
+              </div>
+              <button id="bench-builtin-btn" class="btn primary" type="button">Run Built-in Suite</button>
+            </div>
+            <form id="bench-upload-form" class="row">
+              <input id="bench-file" class="field" type="file" accept=".json">
+              <input id="bench-max" class="field narrow" type="number" min="0" value="100" title="Max cases (0 = all)">
+              <button type="submit" class="btn secondary">Run Uploaded Dataset</button>
+            </form>
+            <div id="bench-summary" class="score-grid" style="display:none"></div>
+            <div id="bench-cases" class="list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 6: Audit Timeline -->
         <section id="tab-audit" class="panel">
           <div class="section-card">
             <div class="section-head">

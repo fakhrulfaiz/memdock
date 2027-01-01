@@ -125,6 +125,7 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("POST /v1/kb/index", s.handleIndexKB)
 	apiMux.HandleFunc("POST /v1/kb/search", s.handleSearchKB)
 	apiMux.HandleFunc("DELETE /v1/kb/documents/{id}", s.handleDeleteKBDoc)
+	apiMux.HandleFunc("POST /v1/bench", s.handleRunBench)
 
 	// Thin Mem0-compatible shim
 	apiMux.HandleFunc("POST /v1/mem0/memories", s.handleMem0Add)

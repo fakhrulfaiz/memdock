@@ -390,6 +390,66 @@
     }
   });
 
+  function renderBenchReport(rep) {
+    const sum = $("bench-summary");
+    sum.style.display = "grid";
+    const fmtDur = (ns) => ns >= 1e6 ? (ns / 1e6).toFixed(2) + " ms" : (ns / 1e3).toFixed(0) + " µs";
+    sum.innerHTML = `
+      <div class="score-cell"><span>Passed (${esc(rep.format || "builtin")})</span><strong>${rep.passed}/${rep.total}</strong></div>
+      <div class="score-cell"><span>Recall@1</span><strong>${(rep.recall_at_1 * 100).toFixed(1)}%</strong></div>
+      <div class="score-cell"><span>Recall@5</span><strong>${(rep.recall_at_5 * 100).toFixed(1)}%</strong></div>
+      <div class="score-cell"><span>MRR</span><strong>${rep.mrr.toFixed(3)}</strong></div>
+      <div class="score-cell"><span>Abstention</span><strong>${(rep.abstention_accuracy * 100).toFixed(1)}%</strong></div>
+      <div class="score-cell"><span>p50 / p95</span><strong>${fmtDur(rep.p50_latency_ns)} / ${fmtDur(rep.p95_latency_ns)}</strong></div>
+    `;
+    const cases = (rep.cases || []).slice(0, 100);
+    $("bench-cases").innerHTML = cases.map((c) => `
+      <div class="item">
+        <div class="item-head">
+          <div class="item-meta">
+            <span class="pill" style="color:${c.passed ? "var(--ok)" : "var(--destructive)"}">${c.passed ? "PASS" : "FAIL"}</span>
+            <span class="pill">${esc(c.category)}</span>
+            <span>rank=${c.rank || "-"}</span>
+            <span>${fmtDur(c.latency_ns)}</span>
+          </div>
+        </div>
+        <div class="item-body">${esc(c.query)}</div>
+      </div>`).join("") || `<div class="muted">No cases evaluated.</div>`;
+  }
+
+  $("bench-builtin-btn").addEventListener("click", async () => {
+    try {
+      showToast("Running built-in benchmark...");
+      const rep = await api("/v1/bench", { method: "POST", body: "{}" });
+      renderBenchReport(rep);
+      showToast(`Benchmark done: ${rep.passed}/${rep.total} passed`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $("bench-upload-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = $("bench-file").files && $("bench-file").files[0];
+    if (!file) {
+      showToast("Choose a LoCoMo or LongMemEval .json file first", true);
+      return;
+    }
+    try {
+      showToast(`Running ${file.name}...`);
+      const text = await file.text();
+      const max = parseInt($("bench-max").value, 10) || 0;
+      const rep = await api("/v1/bench", {
+        method: "POST",
+        body: JSON.stringify({ dataset_json: text, max }),
+      });
+      renderBenchReport(rep);
+      showToast(`Dataset (${rep.format}): ${rep.passed}/${rep.total} passed`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
   async function refreshActive() {
     try {
       await Promise.all([loadStatus(), loadMemories(), loadBlocks(), loadAudit()]);
