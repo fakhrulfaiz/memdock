@@ -1,0 +1,18 @@
+{
+  "name": "memdock",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript/JavaScript client for memdock, the single-binary Go AI agent memory engine.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/client.test.mjs"
+  },
+  "dependencies": {}
+}

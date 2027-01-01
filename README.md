@@ -168,6 +168,32 @@ memdock benchmark: 6/6 passed | Recall@5=100% | MRR=0.71 | Abstention=100% | p50
 
 ---
 
+## Zero-Dependency SDKs (Python & TypeScript)
+
+Both SDKs live in this repo and have **zero external runtime dependencies** (stdlib `urllib` in Python, built-in `fetch` in TypeScript/Node/Bun/Deno):
+
+```python
+# sdk/python (pip install -e ./sdk/python)
+from memdock import Memdock
+
+m = Memdock("http://127.0.0.1:8765")
+m.remember("Alice maintains Payments")
+m.graph_link("Alice", "maintains", "Payments")
+hits = m.recall("Alice")
+```
+
+```ts
+// sdk/ts (zero dependencies, built-in fetch)
+import { Memdock } from "./sdk/ts/src/index.ts";
+
+const m = new Memdock("http://127.0.0.1:8765");
+await m.remember("Alice maintains Payments");
+await m.graphLink("Alice", "maintains", "Payments");
+const hits = await m.recall("Alice");
+```
+
+---
+
 ## Architecture & Docs
 
 See [docs/architecture.md](docs/architecture.md) for the full system diagrams, ER schema, retrieval pipeline, and design decisions.

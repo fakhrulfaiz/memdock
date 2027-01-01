@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "memdock"
+version = "0.1.0"
+description = "Zero-dependency Python client for memdock, the single-binary Go AI agent memory engine."
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["memdock*"]
