@@ -30,14 +30,18 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 
 	// 1. remember
 	type rememberIn struct {
-		Content      string  `json:"content" jsonschema:"The fact, event, or procedural rule to remember"`
-		Type         string  `json:"type,omitempty" jsonschema:"Memory type: semantic, episodic, or procedural (default: semantic)"`
-		Namespace    string  `json:"namespace,omitempty" jsonschema:"Namespace for isolation (default: default)"`
-		User         string  `json:"user,omitempty" jsonschema:"Optional user scope"`
-		Project      string  `json:"project,omitempty" jsonschema:"Optional project scope"`
-		Agent        string  `json:"agent,omitempty" jsonschema:"Optional agent scope"`
-		Importance   float64 `json:"importance,omitempty" jsonschema:"Importance from 0.1 to 1.0 (default: 0.5)"`
-		SupersedesID string  `json:"supersedes_id,omitempty" jsonschema:"Optional ID of an older memory this supersedes"`
+		Content      string         `json:"content" jsonschema:"The fact, event, or procedural rule to remember"`
+		Type         string         `json:"type,omitempty" jsonschema:"Memory type: semantic, episodic, or procedural (default: semantic)"`
+		Namespace    string         `json:"namespace,omitempty" jsonschema:"Namespace for isolation (default: default)"`
+		User         string         `json:"user,omitempty" jsonschema:"Optional user scope"`
+		Project      string         `json:"project,omitempty" jsonschema:"Optional project scope"`
+		Agent        string         `json:"agent,omitempty" jsonschema:"Optional agent scope"`
+		Run          string         `json:"run,omitempty" jsonschema:"Optional run/session scope"`
+		Categories   []string       `json:"categories,omitempty" jsonschema:"Optional category tags (e.g. preferences, architecture)"`
+		Metadata     map[string]any `json:"metadata,omitempty" jsonschema:"Optional arbitrary key/value metadata"`
+		Immutable    bool           `json:"immutable,omitempty" jsonschema:"If true, prevents updates or deletion"`
+		Importance   float64        `json:"importance,omitempty" jsonschema:"Importance from 0.1 to 1.0 (default: 0.5)"`
+		SupersedesID string         `json:"supersedes_id,omitempty" jsonschema:"Optional ID of an older memory this supersedes"`
 	}
 	type rememberOut struct {
 		ID           string `json:"id"`
@@ -47,7 +51,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "remember",
-		Description: "Store a semantic fact, episodic event, or procedural rule with SHA-256 deduplication and optional superseding.",
+		Description: "Store a semantic fact, episodic event, or procedural rule with SHA-256 deduplication, metadata/categories, and optional superseding.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in rememberIn) (*mcp.CallToolResult, rememberOut, error) {
 		mem, dedup, err := store.AddMemory(ctx, domain.Memory{
 			Scope: domain.Scope{
@@ -55,9 +59,13 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 				User:      in.User,
 				Project:   in.Project,
 				Agent:     in.Agent,
+				Run:       in.Run,
 			},
 			Type:       domain.MemoryType(in.Type),
 			Content:    in.Content,
+			Categories: in.Categories,
+			Metadata:   in.Metadata,
+			Immutable:  in.Immutable,
 			Importance: in.Importance,
 		}, in.SupersedesID)
 		if err != nil {
@@ -79,21 +87,25 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 
 	// 2. recall
 	type recallIn struct {
-		Query     string `json:"query" jsonschema:"Search query"`
-		Namespace string `json:"namespace,omitempty" jsonschema:"Namespace (default: default)"`
-		User      string `json:"user,omitempty" jsonschema:"Optional user scope filter"`
-		Project   string `json:"project,omitempty" jsonschema:"Optional project scope filter"`
-		Agent     string `json:"agent,omitempty" jsonschema:"Optional agent scope filter"`
-		Type      string `json:"type,omitempty" jsonschema:"Optional memory type filter"`
-		AsOf      string `json:"as_of,omitempty" jsonschema:"Optional RFC3339 timestamp for bi-temporal time-travel recall"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"Maximum results (default: 10)"`
+		Query     string         `json:"query" jsonschema:"Search query"`
+		Namespace string         `json:"namespace,omitempty" jsonschema:"Namespace (default: default)"`
+		User      string         `json:"user,omitempty" jsonschema:"Optional user scope filter"`
+		Project   string         `json:"project,omitempty" jsonschema:"Optional project scope filter"`
+		Agent     string         `json:"agent,omitempty" jsonschema:"Optional agent scope filter"`
+		Run       string         `json:"run,omitempty" jsonschema:"Optional run/session scope filter"`
+		Type      string         `json:"type,omitempty" jsonschema:"Optional memory type filter"`
+		Category  string         `json:"category,omitempty" jsonschema:"Optional category tag filter"`
+		Filters   map[string]any `json:"filters,omitempty" jsonschema:"Optional metadata filter map (exact or $in/$ne/$contains)"`
+		MinScore  float64        `json:"min_score,omitempty" jsonschema:"Optional minimum score cutoff"`
+		AsOf      string         `json:"as_of,omitempty" jsonschema:"Optional RFC3339 timestamp for bi-temporal time-travel recall"`
+		Limit     int            `json:"limit,omitempty" jsonschema:"Maximum results (default: 10)"`
 	}
 	type recallOut struct {
 		Results []domain.RecallResult `json:"results"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Hybrid memory recall fusing lexical FTS5 BM25 and bi-temporal Graph Personalized PageRank with RRF and Ebbinghaus decay.",
+		Description: "Hybrid memory recall fusing lexical FTS5 BM25, semantic vectors, and bi-temporal Graph PPR with metadata filtering and Ebbinghaus decay.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in recallIn) (*mcp.CallToolResult, recallOut, error) {
 		var asOf *time.Time
 		if in.AsOf != "" {
@@ -110,8 +122,12 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 				User:      in.User,
 				Project:   in.Project,
 				Agent:     in.Agent,
+				Run:       in.Run,
 			},
 			Type:      domain.MemoryType(in.Type),
+			Category:  in.Category,
+			Filters:   in.Filters,
+			MinScore:  in.MinScore,
 			AsOf:      asOf,
 			Limit:     in.Limit,
 			Reinforce: true,
@@ -153,6 +169,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		User      string `json:"user,omitempty" jsonschema:"Optional user scope"`
 		Project   string `json:"project,omitempty" jsonschema:"Optional project scope"`
 		Agent     string `json:"agent,omitempty" jsonschema:"Optional agent scope"`
+		Run       string `json:"run,omitempty" jsonschema:"Optional run/session scope"`
 	}
 	type blockGetOut struct {
 		Blocks []domain.WorkingBlock `json:"blocks"`
@@ -161,7 +178,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		Name:        "block_get",
 		Description: "Read one pinned Working Block by label, or list all Working Blocks in scope.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blockGetIn) (*mcp.CallToolResult, blockGetOut, error) {
-		scope := domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent}
+		scope := domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent, Run: in.Run}
 		if in.Label != "" {
 			b, err := store.GetBlock(ctx, scope, in.Label)
 			if err != nil {
@@ -187,6 +204,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		User            string `json:"user,omitempty" jsonschema:"Optional user scope"`
 		Project         string `json:"project,omitempty" jsonschema:"Optional project scope"`
 		Agent           string `json:"agent,omitempty" jsonschema:"Optional agent scope"`
+		Run             string `json:"run,omitempty" jsonschema:"Optional run/session scope"`
 		MaxChars        int    `json:"max_chars,omitempty" jsonschema:"Maximum character limit (default: 4000)"`
 		ExpectedVersion int    `json:"expected_version,omitempty" jsonschema:"Optional optimistic concurrency version check"`
 	}
@@ -194,7 +212,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		Name:        "block_set",
 		Description: "Create or update a pinned Working Block with length cap and optional optimistic version check.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blockSetIn) (*mcp.CallToolResult, domain.WorkingBlock, error) {
-		scope := domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent}
+		scope := domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent, Run: in.Run}
 		b, err := store.SetBlock(ctx, scope, in.Label, in.Content, in.MaxChars, in.ExpectedVersion)
 		if err != nil {
 			return nil, domain.WorkingBlock{}, err
@@ -294,6 +312,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		User       string `json:"user,omitempty" jsonschema:"Optional user scope"`
 		Project    string `json:"project,omitempty" jsonschema:"Optional project scope"`
 		Agent      string `json:"agent,omitempty" jsonschema:"Optional agent scope"`
+		Run        string `json:"run,omitempty" jsonschema:"Optional run/session scope"`
 		SourceRef  string `json:"source_ref,omitempty" jsonschema:"Optional session or turn reference"`
 	}
 	type ingestOut struct {
@@ -305,7 +324,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		Description: "Ingest a raw episode/transcript into episodic memory (Tier-0 stores immediately; Tier-2 LLM extraction enriches asynchronously).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ingestIn) (*mcp.CallToolResult, ingestOut, error) {
 		mem, dedup, err := store.AddMemory(ctx, domain.Memory{
-			Scope:      domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent},
+			Scope:      domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent, Run: in.Run},
 			Type:       domain.MemoryEpisodic,
 			Content:    in.Transcript,
 			SourceType: "transcript",
@@ -343,6 +362,61 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 			return nil, kbSearchOut{}, err
 		}
 		return nil, kbSearchOut{Hits: hits}, nil
+	})
+
+	// 10. update_memory
+	type updateMemoryIn struct {
+		ID         string         `json:"id" jsonschema:"Memory ID to update in place"`
+		Content    string         `json:"content,omitempty" jsonschema:"New memory text"`
+		Categories []string       `json:"categories,omitempty" jsonschema:"Replacement category tags"`
+		Metadata   map[string]any `json:"metadata,omitempty" jsonschema:"Replacement metadata object"`
+		Actor      string         `json:"actor,omitempty" jsonschema:"Optional actor name for audit history"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "update_memory",
+		Description: "Update an existing non-immutable memory in place while recording its old/new diff in audit history.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateMemoryIn) (*mcp.CallToolResult, domain.Memory, error) {
+		var patch domain.MemoryPatch
+		if strings.TrimSpace(in.Content) != "" {
+			c := in.Content
+			patch.Content = &c
+		}
+		if in.Categories != nil {
+			patch.Categories = in.Categories
+		}
+		if in.Metadata != nil {
+			patch.Metadata = in.Metadata
+		}
+		updated, err := store.UpdateMemory(ctx, in.ID, patch, in.Actor)
+		if err != nil {
+			return nil, domain.Memory{}, err
+		}
+		if worker != nil && patch.Content != nil {
+			worker.EnqueueEmbed(updated)
+		}
+		return nil, updated, nil
+	})
+
+	// 11. memory_history
+	type memoryHistoryIn struct {
+		ID    string `json:"id" jsonschema:"Memory ID to inspect history for"`
+		Limit int    `json:"limit,omitempty" jsonschema:"Maximum history events (default: 50)"`
+	}
+	type memoryHistoryOut struct {
+		Events []domain.MemoryEvent `json:"events"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "memory_history",
+		Description: "Inspect the immutable ADD/UPDATE/SUPERSEDE/EXPIRE audit history of a memory.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in memoryHistoryIn) (*mcp.CallToolResult, memoryHistoryOut, error) {
+		evs, err := store.ListEvents(ctx, in.ID, in.Limit)
+		if err != nil {
+			return nil, memoryHistoryOut{}, err
+		}
+		if evs == nil {
+			evs = []domain.MemoryEvent{}
+		}
+		return nil, memoryHistoryOut{Events: evs}, nil
 	})
 
 	return srv

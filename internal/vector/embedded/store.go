@@ -67,7 +67,7 @@ func (s *Store) load() error {
 	s.dim = dim
 
 	rows, err := s.db.Query(`
-		SELECT e.memory_id, e.namespace, e.scope_user, e.scope_project, e.scope_agent, e.vector_blob
+		SELECT e.memory_id, e.namespace, e.scope_user, e.scope_project, e.scope_agent, e.scope_run, e.vector_blob
 		FROM memory_embeddings e
 		JOIN memories m ON m.id = e.memory_id
 		WHERE m.expired_at IS NULL`)
@@ -78,10 +78,10 @@ func (s *Store) load() error {
 
 	for rows.Next() {
 		var (
-			id, ns, u, p, a string
-			blob            []byte
+			id, ns, u, p, a, r string
+			blob               []byte
 		)
-		if err := rows.Scan(&id, &ns, &u, &p, &a, &blob); err != nil {
+		if err := rows.Scan(&id, &ns, &u, &p, &a, &r, &blob); err != nil {
 			return fmt.Errorf("scan embedding: %w", err)
 		}
 		vec := vector.DecodeFloat32(blob)
@@ -97,7 +97,7 @@ func (s *Store) load() error {
 		s.entries[id] = entry{
 			vec: vec,
 			meta: vector.Metadata{
-				Scope: domain.Scope{Namespace: ns, User: u, Project: p, Agent: a},
+				Scope: domain.Scope{Namespace: ns, User: u, Project: p, Agent: a, Run: r},
 			},
 		}
 	}
@@ -224,17 +224,18 @@ func (s *Store) Upsert(ctx context.Context, id string, vec []float32, meta vecto
 
 	blob := vector.EncodeFloat32(vec)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO memory_embeddings (memory_id, namespace, scope_user, scope_project, scope_agent, dim, vector_blob, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO memory_embeddings (memory_id, namespace, scope_user, scope_project, scope_agent, scope_run, dim, vector_blob, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(memory_id) DO UPDATE SET
 			namespace = excluded.namespace,
 			scope_user = excluded.scope_user,
 			scope_project = excluded.scope_project,
 			scope_agent = excluded.scope_agent,
+			scope_run = excluded.scope_run,
 			dim = excluded.dim,
 			vector_blob = excluded.vector_blob,
 			updated_at = excluded.updated_at`,
-		id, meta.Scope.Namespace, meta.Scope.User, meta.Scope.Project, meta.Scope.Agent,
+		id, meta.Scope.Namespace, meta.Scope.User, meta.Scope.Project, meta.Scope.Agent, meta.Scope.Run,
 		len(vec), blob, time.Now().UTC().Format(fixedTimeLayout),
 	)
 	if err != nil {

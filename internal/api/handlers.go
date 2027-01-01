@@ -13,6 +13,7 @@ import (
 	"github.com/fakhrulfaiz/memdock/internal/domain"
 	"github.com/fakhrulfaiz/memdock/internal/embedder"
 	"github.com/fakhrulfaiz/memdock/internal/llm"
+	"github.com/fakhrulfaiz/memdock/internal/pipeline"
 	"github.com/fakhrulfaiz/memdock/internal/vector"
 )
 
@@ -41,7 +42,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, vector.ErrDimensionMismatch):
+	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, domain.ErrImmutable), errors.Is(err, vector.ErrDimensionMismatch):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBlockTooLarge), errors.Is(err, domain.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -57,6 +58,7 @@ func scopeFromQuery(r *http.Request) domain.Scope {
 		User:      q.Get("user"),
 		Project:   q.Get("project"),
 		Agent:     q.Get("agent"),
+		Run:       q.Get("run"),
 	}.Normalize()
 }
 
@@ -76,6 +78,10 @@ type addMemoryReq struct {
 	Scope        domain.Scope      `json:"scope"`
 	SourceType   string            `json:"source_type"`
 	SourceRef    string            `json:"source_ref"`
+	Metadata     map[string]any    `json:"metadata"`
+	Categories   []string          `json:"categories"`
+	Immutable    bool              `json:"immutable"`
+	ExpiresAt    *time.Time        `json:"expires_at"`
 	Importance   float64           `json:"importance"`
 	Confidence   float64           `json:"confidence"`
 	Stability    float64           `json:"stability"`
@@ -112,9 +118,15 @@ func (s *server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 type ingestEpisodeReq struct {
-	Transcript string       `json:"transcript"`
-	Scope      domain.Scope `json:"scope"`
-	SourceRef  string       `json:"source_ref"`
+	Transcript   string         `json:"transcript"`
+	Scope        domain.Scope   `json:"scope"`
+	SourceRef    string         `json:"source_ref"`
+	CustomPrompt string         `json:"custom_prompt"`
+	Metadata     map[string]any `json:"metadata"`
+	Categories   []string       `json:"categories"`
+	Immutable    bool           `json:"immutable"`
+	ExpiresAt    *time.Time     `json:"expires_at"`
+	Wait         bool           `json:"wait"`
 }
 
 func (s *server) handleIngestEpisode(w http.ResponseWriter, r *http.Request) {
@@ -129,16 +141,37 @@ func (s *server) handleIngestEpisode(w http.ResponseWriter, r *http.Request) {
 		Content:    req.Transcript,
 		SourceType: "transcript",
 		SourceRef:  req.SourceRef,
+		Metadata:   req.Metadata,
+		Categories: req.Categories,
+		Immutable:  req.Immutable,
+		ExpiresAt:  req.ExpiresAt,
 	}, "")
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
+	opts := pipeline.ExtractOptions{
+		CustomPrompt: req.CustomPrompt,
+		Metadata:     req.Metadata,
+		Categories:   req.Categories,
+		Immutable:    req.Immutable,
+		ExpiresAt:    req.ExpiresAt,
+	}
+	wait := req.Wait || r.URL.Query().Get("wait") == "true"
 	mode := "tier0_stored"
 	if !dedup && s.opts.Worker != nil {
 		s.opts.Worker.EnqueueEmbed(mem)
 		if s.opts.Worker.LLMEnabled() {
-			s.opts.Worker.EnqueueExtract(mem)
+			if wait {
+				extractRes, err := s.opts.Worker.ExtractEpisodeWithOptions(r.Context(), mem, opts)
+				if err != nil {
+					writeDomainError(w, err)
+					return
+				}
+				writeJSON(w, http.StatusCreated, map[string]any{"memory": mem, "mode": "tier2_extracted", "extraction": extractRes})
+				return
+			}
+			s.opts.Worker.EnqueueExtractWithOptions(mem, opts)
 			mode = "tier2_queued"
 		}
 	}
@@ -173,6 +206,9 @@ func (s *server) handleReflect(w http.ResponseWriter, r *http.Request) {
 	if req.Scope.Agent == "" {
 		req.Scope.Agent = qScope.Agent
 	}
+	if req.Scope.Run == "" {
+		req.Scope.Run = qScope.Run
+	}
 	if req.Limit > 100 {
 		req.Limit = 100
 	}
@@ -192,8 +228,12 @@ func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	// Optional Tier-1 cosine near-duplicate guard (when --dedup-threshold > 0 and embedder is enabled).
 	if s.opts.DedupThreshold > 0 && req.SupersedesID == "" && s.opts.Worker != nil && s.opts.Worker.Enabled() {
-		if dupID, _, err := s.opts.Worker.FindNearDuplicate(r.Context(), req.Scope, req.Content, s.opts.DedupThreshold); err == nil && dupID != "" {
-			if existing, err := s.store.GetMemory(r.Context(), dupID); err == nil {
+		wantScope := req.Scope.Normalize()
+		if dupID, _, err := s.opts.Worker.FindNearDuplicate(r.Context(), wantScope, req.Content, s.opts.DedupThreshold); err == nil && dupID != "" {
+			if existing, err := s.store.GetMemory(r.Context(), dupID); err == nil &&
+				existing.Scope == wantScope &&
+				existing.ExpiredAt == nil &&
+				(existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now().UTC())) {
 				writeJSON(w, http.StatusOK, map[string]any{"memory": existing, "deduplicated": true, "near_duplicate": true})
 				return
 			}
@@ -206,6 +246,10 @@ func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		Summary:    req.Summary,
 		SourceType: req.SourceType,
 		SourceRef:  req.SourceRef,
+		Metadata:   req.Metadata,
+		Categories: req.Categories,
+		Immutable:  req.Immutable,
+		ExpiresAt:  req.ExpiresAt,
 		Importance: req.Importance,
 		Confidence: req.Confidence,
 		Stability:  req.Stability,
@@ -233,6 +277,7 @@ func (s *server) handleListMemories(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListMemories(r.Context(), domain.MemoryFilter{
 		Scope:          scopeFromQuery(r),
 		Type:           domain.MemoryType(q.Get("type")),
+		Category:       q.Get("category"),
 		IncludeExpired: q.Get("include_expired") == "true",
 		Limit:          parseLimit(r, 50),
 	})
@@ -244,6 +289,80 @@ func (s *server) handleListMemories(w http.ResponseWriter, r *http.Request) {
 		list = []domain.Memory{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"memories": list})
+}
+
+type updateMemoryReq struct {
+	Content    *string        `json:"content"`
+	Summary    *string        `json:"summary"`
+	Metadata   map[string]any `json:"metadata"`
+	Categories []string       `json:"categories"`
+	Importance *float64       `json:"importance"`
+	ExpiresAt  *time.Time     `json:"expires_at"`
+	ClearTTL   bool           `json:"clear_ttl"`
+	Actor      string         `json:"actor"`
+}
+
+func (s *server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req updateMemoryReq
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	updated, err := s.store.UpdateMemory(r.Context(), id, domain.MemoryPatch{
+		Content:    req.Content,
+		Summary:    req.Summary,
+		Metadata:   req.Metadata,
+		Categories: req.Categories,
+		Importance: req.Importance,
+		ExpiresAt:  req.ExpiresAt,
+		ClearTTL:   req.ClearTTL,
+	}, req.Actor)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.opts.Worker != nil && req.Content != nil {
+		s.opts.Worker.EnqueueEmbed(updated)
+	}
+	if b, err := json.Marshal(map[string]any{"event": "memory.updated", "id": updated.ID, "namespace": updated.Scope.Namespace}); err == nil {
+		s.hub.publish(b)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"memory": updated})
+}
+
+func (s *server) handleDeleteAllMemories(w http.ResponseWriter, r *http.Request) {
+	sc := scopeFromQuery(r)
+	confirmAll := r.URL.Query().Get("confirm") == "all"
+	if sc.User == "" && sc.Project == "" && sc.Agent == "" && sc.Run == "" && !confirmAll {
+		writeError(w, http.StatusBadRequest, "refusing unscoped delete_all: specify user, project, agent, or run (or pass ?confirm=all)")
+		return
+	}
+	actor := r.URL.Query().Get("actor")
+	ids, err := s.store.DeleteMemoriesByScope(r.Context(), sc, actor)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.opts.Worker != nil {
+		for _, id := range ids {
+			s.opts.Worker.EnqueueDelete(id)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted_count": len(ids), "deleted_ids": ids})
+}
+
+func (s *server) handleMemoryHistory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	events, err := s.store.ListEvents(r.Context(), id, parseLimit(r, 100))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if events == nil {
+		events = []domain.MemoryEvent{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"memory_id": id, "history": events})
 }
 
 func (s *server) handleGetMemory(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +453,9 @@ func (s *server) handleSetBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Scope.Agent == "" {
 		req.Scope.Agent = qScope.Agent
+	}
+	if req.Scope.Run == "" {
+		req.Scope.Run = qScope.Run
 	}
 	b, err := s.store.SetBlock(r.Context(), req.Scope, r.PathValue("label"), req.Content, req.MaxChars, req.ExpectedVersion)
 	if err != nil {

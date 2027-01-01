@@ -227,6 +227,40 @@ INSERT INTO kb_chunks_fts (chunk_id, doc_id, namespace, heading, text)
 SELECT chunk_id, doc_id, namespace, heading, text FROM kb_chunks;
 `,
 	},
+	{
+		version: 6,
+		name:    "mem0_parity_columns",
+		sql: `
+ALTER TABLE memories ADD COLUMN scope_run TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE memories ADD COLUMN categories_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE memories ADD COLUMN immutable INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN expires_at TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_memories_run ON memories(namespace, scope_run);
+
+ALTER TABLE memory_embeddings ADD COLUMN scope_run TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE working_blocks_v6 (
+	id            TEXT PRIMARY KEY,
+	namespace     TEXT NOT NULL,
+	scope_user    TEXT NOT NULL DEFAULT '',
+	scope_project TEXT NOT NULL DEFAULT '',
+	scope_agent   TEXT NOT NULL DEFAULT '',
+	scope_run     TEXT NOT NULL DEFAULT '',
+	label         TEXT NOT NULL,
+	content       TEXT NOT NULL,
+	max_chars     INTEGER NOT NULL DEFAULT 4000,
+	version       INTEGER NOT NULL DEFAULT 1,
+	updated_at    TEXT NOT NULL,
+	UNIQUE(namespace, scope_user, scope_project, scope_agent, scope_run, label)
+);
+INSERT INTO working_blocks_v6 (id, namespace, scope_user, scope_project, scope_agent, scope_run, label, content, max_chars, version, updated_at)
+SELECT id, namespace, scope_user, scope_project, scope_agent, '', label, content, max_chars, version, updated_at FROM working_blocks;
+DROP TABLE working_blocks;
+ALTER TABLE working_blocks_v6 RENAME TO working_blocks;
+`,
+	},
 }
 
 func (db *DB) migrate() error {

@@ -102,11 +102,13 @@ CREATE TABLE IF NOT EXISTS %s (
 	scope_user    TEXT NOT NULL DEFAULT '',
 	scope_project TEXT NOT NULL DEFAULT '',
 	scope_agent   TEXT NOT NULL DEFAULT '',
+	scope_run     TEXT NOT NULL DEFAULT '',
 	dim           INTEGER NOT NULL,
 	embedding     vector(%d) NOT NULL
 );
+ALTER TABLE %s ADD COLUMN IF NOT EXISTS scope_run TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_%s_ns ON %s (namespace);
-`, s.table, info.Dim, s.table, s.table)
+`, s.table, info.Dim, s.table, s.table, s.table)
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("ensure pgvector table: %w", err)
 	}
@@ -139,17 +141,18 @@ func (s *Store) Reset(ctx context.Context, info embedder.Info) error {
 func (s *Store) Upsert(ctx context.Context, id string, vec []float32, meta vector.Metadata) error {
 	meta.Scope = meta.Scope.Normalize()
 	q := fmt.Sprintf(`
-INSERT INTO %s (memory_id, namespace, scope_user, scope_project, scope_agent, dim, embedding)
-VALUES ($1, $2, $3, $4, $5, $6, $7::vector)
+INSERT INTO %s (memory_id, namespace, scope_user, scope_project, scope_agent, scope_run, dim, embedding)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)
 ON CONFLICT (memory_id) DO UPDATE SET
 	namespace = EXCLUDED.namespace,
 	scope_user = EXCLUDED.scope_user,
 	scope_project = EXCLUDED.scope_project,
 	scope_agent = EXCLUDED.scope_agent,
+	scope_run = EXCLUDED.scope_run,
 	dim = EXCLUDED.dim,
 	embedding = EXCLUDED.embedding`, s.table)
 	_, err := s.pool.Exec(ctx, q,
-		id, meta.Scope.Namespace, meta.Scope.User, meta.Scope.Project, meta.Scope.Agent, len(vec), FormatVector(vec),
+		id, meta.Scope.Namespace, meta.Scope.User, meta.Scope.Project, meta.Scope.Agent, meta.Scope.Run, len(vec), FormatVector(vec),
 	)
 	return err
 }
@@ -180,6 +183,11 @@ func (s *Store) Search(ctx context.Context, vec []float32, filter vector.Filter,
 	if scope.Agent != "" {
 		where = append(where, fmt.Sprintf("scope_agent = $%d", idx))
 		args = append(args, scope.Agent)
+		idx++
+	}
+	if scope.Run != "" {
+		where = append(where, fmt.Sprintf("scope_run = $%d", idx))
+		args = append(args, scope.Run)
 		idx++
 	}
 	args = append(args, k)

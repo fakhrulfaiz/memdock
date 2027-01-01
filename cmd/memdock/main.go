@@ -45,10 +45,13 @@ type vectorFlags struct {
 	qdrantCol  string
 	pgDSN      string
 	pgTable    string
-	llmProv    string
-	llmURL     string
-	llmModel   string
-	llmKey     string
+	llmProv     string
+	llmURL      string
+	llmModel    string
+	llmKey      string
+	rerankURL   string
+	rerankKey   string
+	rerankModel string
 }
 
 func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
@@ -67,7 +70,17 @@ func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
 	fs.StringVar(&vf.llmURL, "llm-url", os.Getenv("MEMDOCK_LLM_URL"), "LLM base URL")
 	fs.StringVar(&vf.llmModel, "llm-model", os.Getenv("MEMDOCK_LLM_MODEL"), "LLM model name")
 	fs.StringVar(&vf.llmKey, "llm-key", os.Getenv("MEMDOCK_LLM_API_KEY"), "LLM API key")
+	fs.StringVar(&vf.rerankURL, "rerank-url", os.Getenv("MEMDOCK_RERANK_URL"), "Optional HTTP reranker endpoint (Cohere/Jina/vLLM POST /rerank)")
+	fs.StringVar(&vf.rerankKey, "rerank-key", os.Getenv("MEMDOCK_RERANK_API_KEY"), "Optional reranker API key")
+	fs.StringVar(&vf.rerankModel, "rerank-model", os.Getenv("MEMDOCK_RERANK_MODEL"), "Optional reranker model name")
 	return vf
+}
+
+func buildReranker(vf *vectorFlags) retrieval.Reranker {
+	if strings.TrimSpace(vf.rerankURL) == "" {
+		return nil
+	}
+	return retrieval.NewHTTPReranker(vf.rerankURL, vf.rerankKey, vf.rerankModel)
 }
 
 func buildLLMClient(vf *vectorFlags) (llm.Client, error) {
@@ -229,7 +242,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	eng := retrieval.NewEngine(db).WithVector(emb, vs)
+	eng := retrieval.NewEngine(db).WithVector(emb, vs).WithReranker(buildReranker(vf))
 	worker := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
 	worker.Start(ctx)
 	if *reflectEvery > 0 {
@@ -314,7 +327,7 @@ func runMCP(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	eng := retrieval.NewEngine(db).WithVector(emb, vs)
+	eng := retrieval.NewEngine(db).WithVector(emb, vs).WithReranker(buildReranker(vf))
 	worker := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
 	worker.Start(ctx)
 	defer worker.Stop()

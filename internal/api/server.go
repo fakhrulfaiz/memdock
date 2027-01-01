@@ -101,8 +101,11 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("GET /v1/status", s.handleStatus)
 	apiMux.HandleFunc("POST /v1/memories", s.handleAddMemory)
 	apiMux.HandleFunc("GET /v1/memories", s.handleListMemories)
+	apiMux.HandleFunc("DELETE /v1/memories", s.handleDeleteAllMemories)
 	apiMux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
+	apiMux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	apiMux.HandleFunc("DELETE /v1/memories/{id}", s.handleForgetMemory)
+	apiMux.HandleFunc("GET /v1/memories/{id}/history", s.handleMemoryHistory)
 
 	apiMux.HandleFunc("POST /v1/recall", s.handleRecall)
 	apiMux.HandleFunc("POST /v1/episodes", s.handleIngestEpisode)
@@ -128,9 +131,15 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("POST /v1/bench", s.handleRunBench)
 	apiMux.HandleFunc("POST /v1/playground/chat", s.handlePlaygroundChat)
 
-	// Thin Mem0-compatible shim
+	// Mem0 v1-compatible shim
 	apiMux.HandleFunc("POST /v1/mem0/memories", s.handleMem0Add)
+	apiMux.HandleFunc("GET /v1/mem0/memories", s.handleMem0List)
+	apiMux.HandleFunc("DELETE /v1/mem0/memories", s.handleMem0DeleteAll)
 	apiMux.HandleFunc("POST /v1/mem0/memories/search", s.handleMem0Search)
+	apiMux.HandleFunc("GET /v1/mem0/memories/{id}", s.handleMem0Get)
+	apiMux.HandleFunc("PUT /v1/mem0/memories/{id}", s.handleMem0Update)
+	apiMux.HandleFunc("DELETE /v1/mem0/memories/{id}", s.handleMem0Delete)
+	apiMux.HandleFunc("GET /v1/mem0/memories/{id}/history", s.handleMem0History)
 
 	// Cross-origin protection (Go stdlib) prevents browser CSRF / simple-POST poisoning on localhost.
 	csrf := http.NewCrossOriginProtection()

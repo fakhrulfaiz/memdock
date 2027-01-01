@@ -26,12 +26,12 @@ func (db *DB) GetBlock(ctx context.Context, scope domain.Scope, label string) (d
 		updatedAt string
 	)
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, namespace, scope_user, scope_project, scope_agent, label, content, max_chars, version, updated_at
+		SELECT id, namespace, scope_user, scope_project, scope_agent, scope_run, label, content, max_chars, version, updated_at
 		FROM working_blocks
-		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND label = ?`,
-		scope.Namespace, scope.User, scope.Project, scope.Agent, label,
+		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND scope_run = ? AND label = ?`,
+		scope.Namespace, scope.User, scope.Project, scope.Agent, scope.Run, label,
 	).Scan(
-		&b.ID, &b.Scope.Namespace, &b.Scope.User, &b.Scope.Project, &b.Scope.Agent,
+		&b.ID, &b.Scope.Namespace, &b.Scope.User, &b.Scope.Project, &b.Scope.Agent, &b.Scope.Run,
 		&b.Label, &b.Content, &b.MaxChars, &b.Version, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -66,8 +66,8 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 	)
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, version, max_chars FROM working_blocks
-		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND label = ?`,
-		scope.Namespace, scope.User, scope.Project, scope.Agent, label,
+		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND scope_run = ? AND label = ?`,
+		scope.Namespace, scope.User, scope.Project, scope.Agent, scope.Run, label,
 	).Scan(&existingID, &existingVersion, &existingMax)
 
 	switch {
@@ -92,9 +92,9 @@ func (db *DB) SetBlock(ctx context.Context, scope domain.Scope, label, content s
 			UpdatedAt: now,
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO working_blocks (id, namespace, scope_user, scope_project, scope_agent, label, content, max_chars, version, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			b.ID, scope.Namespace, scope.User, scope.Project, scope.Agent, b.Label, b.Content, b.MaxChars, b.Version, formatTime(now),
+			INSERT INTO working_blocks (id, namespace, scope_user, scope_project, scope_agent, scope_run, label, content, max_chars, version, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			b.ID, scope.Namespace, scope.User, scope.Project, scope.Agent, scope.Run, b.Label, b.Content, b.MaxChars, b.Version, formatTime(now),
 		); err != nil {
 			return domain.WorkingBlock{}, fmt.Errorf("insert block: %w", err)
 		}
@@ -166,9 +166,13 @@ func (db *DB) ListBlocks(ctx context.Context, scope domain.Scope) ([]domain.Work
 		where = append(where, "scope_agent = ?")
 		args = append(args, scope.Agent)
 	}
+	if scope.Run != "" {
+		where = append(where, "scope_run = ?")
+		args = append(args, scope.Run)
+	}
 
 	query := fmt.Sprintf(`
-		SELECT id, namespace, scope_user, scope_project, scope_agent, label, content, max_chars, version, updated_at
+		SELECT id, namespace, scope_user, scope_project, scope_agent, scope_run, label, content, max_chars, version, updated_at
 		FROM working_blocks
 		WHERE %s
 		ORDER BY label ASC`, strings.Join(where, " AND "))
@@ -186,7 +190,7 @@ func (db *DB) ListBlocks(ctx context.Context, scope domain.Scope) ([]domain.Work
 			updatedAt string
 		)
 		if err := rows.Scan(
-			&b.ID, &b.Scope.Namespace, &b.Scope.User, &b.Scope.Project, &b.Scope.Agent,
+			&b.ID, &b.Scope.Namespace, &b.Scope.User, &b.Scope.Project, &b.Scope.Agent, &b.Scope.Run,
 			&b.Label, &b.Content, &b.MaxChars, &b.Version, &updatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan block: %w", err)
@@ -202,8 +206,8 @@ func (db *DB) DeleteBlock(ctx context.Context, scope domain.Scope, label string)
 	scope = scope.Normalize()
 	res, err := db.sql.ExecContext(ctx, `
 		DELETE FROM working_blocks
-		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND label = ?`,
-		scope.Namespace, scope.User, scope.Project, scope.Agent, strings.TrimSpace(label),
+		WHERE namespace = ? AND scope_user = ? AND scope_project = ? AND scope_agent = ? AND scope_run = ? AND label = ?`,
+		scope.Namespace, scope.User, scope.Project, scope.Agent, scope.Run, strings.TrimSpace(label),
 	)
 	if err != nil {
 		return fmt.Errorf("delete block: %w", err)

@@ -7,6 +7,7 @@ export interface Scope {
   user?: string;
   project?: string;
   agent?: string;
+  run?: string;
 }
 
 export interface Memory {
@@ -14,6 +15,10 @@ export interface Memory {
   scope: Scope;
   type: "semantic" | "episodic" | "procedural";
   content: string;
+  metadata?: Record<string, unknown>;
+  categories?: string[];
+  immutable?: boolean;
+  expires_at?: string;
   importance: number;
   confidence: number;
   stability: number;
@@ -29,6 +34,7 @@ export interface ScoreBreakdown {
   vector_rank?: number;
   graph_rank?: number;
   graph_ppr?: number;
+  rerank_score?: number;
   rrf_score: number;
   decay_factor: number;
   final_score: number;
@@ -110,9 +116,17 @@ export class Memdock {
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
+    let data: Record<string, unknown> = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        if (!res.ok) throw new MemdockError(res.status, text.trim() || res.statusText);
+        throw new MemdockError(res.status, `invalid JSON response: ${text.slice(0, 120)}`);
+      }
+    }
     if (!res.ok) {
-      throw new MemdockError(res.status, data?.error ?? res.statusText);
+      throw new MemdockError(res.status, String(data?.error ?? res.statusText));
     }
     return data as T;
   }
@@ -123,6 +137,7 @@ export class Memdock {
       user: s?.user ?? "",
       project: s?.project ?? "",
       agent: s?.agent ?? "",
+      run: s?.run ?? "",
     };
   }
 
@@ -132,7 +147,16 @@ export class Memdock {
 
   remember(
     content: string,
-    opts: { type?: Memory["type"]; importance?: number; supersedesId?: string; scope?: Scope } = {},
+    opts: {
+      type?: Memory["type"];
+      importance?: number;
+      supersedesId?: string;
+      metadata?: Record<string, unknown>;
+      categories?: string[];
+      immutable?: boolean;
+      expiresAt?: string;
+      scope?: Scope;
+    } = {},
   ) {
     return this.request<{ memory: Memory; deduplicated: boolean }>("POST", "/v1/memories", {
       body: {
@@ -140,12 +164,106 @@ export class Memdock {
         type: opts.type ?? "semantic",
         importance: opts.importance ?? 0.5,
         supersedes_id: opts.supersedesId ?? "",
+        metadata: opts.metadata,
+        categories: opts.categories,
+        immutable: opts.immutable ?? false,
+        expires_at: opts.expiresAt,
         scope: this.scope(opts.scope),
       },
     });
   }
 
-  async listMemories(opts: { scope?: Scope; type?: string; includeExpired?: boolean; limit?: number } = {}) {
+  update(
+    id: string,
+    patch: {
+      content?: string;
+      summary?: string;
+      metadata?: Record<string, unknown>;
+      categories?: string[];
+      importance?: number;
+      expiresAt?: string;
+      clearTtl?: boolean;
+      actor?: string;
+    },
+  ) {
+    return this.request<{ memory: Memory }>("PATCH", `/v1/memories/${encodeURIComponent(id)}`, {
+      body: {
+        content: patch.content,
+        summary: patch.summary,
+        metadata: patch.metadata,
+        categories: patch.categories,
+        importance: patch.importance,
+        expires_at: patch.expiresAt,
+        clear_ttl: patch.clearTtl,
+        actor: patch.actor ?? "ts-sdk",
+      },
+    });
+  }
+
+  async history(id: string, limit = 100) {
+    const res = await this.request<{ memory_id: string; history: Record<string, unknown>[] }>(
+      "GET",
+      `/v1/memories/${encodeURIComponent(id)}/history`,
+      { params: { limit } },
+    );
+    return res.history ?? [];
+  }
+
+  deleteAll(opts: { scope?: Scope; confirmAll?: boolean; actor?: string } = {}) {
+    const sc = this.scope(opts.scope);
+    return this.request<{ deleted_count: number; deleted_ids: string[] }>("DELETE", "/v1/memories", {
+      params: {
+        namespace: sc.namespace,
+        user: sc.user,
+        project: sc.project,
+        agent: sc.agent,
+        run: sc.run,
+        confirm: opts.confirmAll ? "all" : undefined,
+        actor: opts.actor ?? "ts-sdk",
+      },
+    });
+  }
+
+  async addMessages(
+    messages: Array<{ role: string; content: string }>,
+    opts: {
+      userId?: string;
+      agentId?: string;
+      runId?: string;
+      namespace?: string;
+      metadata?: Record<string, unknown>;
+      categories?: string[];
+      infer?: boolean;
+      customPrompt?: string;
+      immutable?: boolean;
+      expirationDate?: string;
+    } = {},
+  ) {
+    const res = await this.request<{ results: Array<{ id: string; memory: string; event: string }> }>(
+      "POST",
+      "/v1/mem0/memories",
+      {
+        body: {
+          messages,
+          user_id: opts.userId ?? "",
+          agent_id: opts.agentId ?? "",
+          run_id: opts.runId ?? "",
+          namespace: opts.namespace || this.namespace,
+          metadata: opts.metadata,
+          categories: opts.categories,
+          infer: opts.infer ?? true,
+          custom_prompt: opts.customPrompt ?? "",
+          immutable: opts.immutable ?? false,
+          expiration_date: opts.expirationDate ?? "",
+        },
+      },
+    );
+    return res.results ?? [];
+  }
+
+  async listMemories(
+    opts: { scope?: Scope; type?: string; category?: string; includeExpired?: boolean; limit?: number } = {},
+  ) {
     const sc = this.scope(opts.scope);
     const res = await this.request<{ memories: Memory[] }>("GET", "/v1/memories", {
       params: {
@@ -153,7 +271,9 @@ export class Memdock {
         user: sc.user,
         project: sc.project,
         agent: sc.agent,
+        run: sc.run,
         type: opts.type,
+        category: opts.category,
         include_expired: opts.includeExpired ? "true" : undefined,
         limit: opts.limit ?? 50,
       },
@@ -169,13 +289,25 @@ export class Memdock {
 
   async recall(
     query: string,
-    opts: { scope?: Scope; type?: string; asOf?: string; limit?: number; reinforce?: boolean } = {},
+    opts: {
+      scope?: Scope;
+      type?: string;
+      category?: string;
+      filters?: Record<string, unknown>;
+      minScore?: number;
+      asOf?: string;
+      limit?: number;
+      reinforce?: boolean;
+    } = {},
   ) {
     const res = await this.request<{ results: RecallResult[] }>("POST", "/v1/recall", {
       body: {
         query,
         scope: this.scope(opts.scope),
         type: opts.type ?? "",
+        category: opts.category ?? "",
+        filters: opts.filters,
+        min_score: opts.minScore ?? 0,
         as_of: opts.asOf,
         limit: opts.limit ?? 10,
         reinforce: opts.reinforce ?? true,
@@ -187,14 +319,15 @@ export class Memdock {
   async listBlocks(scope?: Scope) {
     const sc = this.scope(scope);
     const res = await this.request<{ blocks: WorkingBlock[] }>("GET", "/v1/blocks", {
-      params: { namespace: sc.namespace, user: sc.user, project: sc.project, agent: sc.agent },
+      params: { namespace: sc.namespace, user: sc.user, project: sc.project, agent: sc.agent, run: sc.run },
     });
     return res.blocks ?? [];
   }
 
-  getBlock(label: string, namespace?: string) {
+  getBlock(label: string, scopeOrNamespace?: string | Scope) {
+    const sc = typeof scopeOrNamespace === "string" ? this.scope({ namespace: scopeOrNamespace }) : this.scope(scopeOrNamespace);
     return this.request<WorkingBlock>("GET", `/v1/blocks/${encodeURIComponent(label)}`, {
-      params: { namespace: namespace || this.namespace },
+      params: { namespace: sc.namespace, user: sc.user, project: sc.project, agent: sc.agent, run: sc.run },
     });
   }
 
@@ -205,7 +338,7 @@ export class Memdock {
   ) {
     const sc = this.scope(opts.scope);
     return this.request<WorkingBlock>("PUT", `/v1/blocks/${encodeURIComponent(label)}`, {
-      params: { namespace: sc.namespace },
+      params: { namespace: sc.namespace, user: sc.user, project: sc.project, agent: sc.agent, run: sc.run },
       body: {
         scope: sc,
         content,

@@ -17,12 +17,13 @@ import (
 
 const rrfK = 60.0
 
-// Engine coordinates multi-signal retrieval (Lexical FTS5 + Semantic Vector + Graph PPR)
+// Engine coordinates multi-signal retrieval (Lexical FTS5 + Semantic Vector + Graph PPR + optional Reranker)
 // and computes explainable ScoreBreakdowns.
 type Engine struct {
 	store    domain.Store
 	embedder embedder.Embedder
 	vectors  vector.Store
+	reranker Reranker
 	now      func() time.Time
 }
 
@@ -38,6 +39,12 @@ func NewEngine(store domain.Store) *Engine {
 func (e *Engine) WithVector(emb embedder.Embedder, vs vector.Store) *Engine {
 	e.embedder = emb
 	e.vectors = vs
+	return e
+}
+
+// WithReranker attaches an optional cross-encoder/HTTP reranker for top-K rescoring.
+func (e *Engine) WithReranker(r Reranker) *Engine {
+	e.reranker = r
 	return e
 }
 
@@ -157,11 +164,23 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		if q.Scope.Agent != "" && mem.Scope.Agent != q.Scope.Agent {
 			continue
 		}
+		if q.Scope.Run != "" && mem.Scope.Run != q.Scope.Run {
+			continue
+		}
 		if q.Type != "" && mem.Type != q.Type {
+			continue
+		}
+		if !domain.MatchesCategory(mem.Categories, q.Category) {
+			continue
+		}
+		if !domain.MatchesMetadata(mem.Metadata, q.Filters) {
 			continue
 		}
 		if q.AsOf == nil {
 			if mem.ExpiredAt != nil {
+				continue
+			}
+			if mem.ExpiresAt != nil && !mem.ExpiresAt.After(e.now()) {
 				continue
 			}
 		} else {
@@ -258,6 +277,44 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 		}
 		return results[i].Memory.CreatedAt.After(results[j].Memory.CreatedAt)
 	})
+
+	// Optional cross-encoder reranking of the top candidate pool (graceful fallback on error).
+	if e.reranker != nil && len(results) > 1 && strings.TrimSpace(q.Query) != "" {
+		rerankN := len(results)
+		if rerankN > candidateLimit {
+			rerankN = candidateLimit
+		}
+		docs := make([]string, rerankN)
+		for i := 0; i < rerankN; i++ {
+			docs[i] = results[i].Memory.Content
+		}
+		scores, err := e.reranker.Rerank(ctx, q.Query, docs)
+		if err != nil {
+			slog.Warn("reranker failed, falling back to RRF+Decay order", "err", err)
+		} else if len(scores) == rerankN {
+			for i := 0; i < rerankN; i++ {
+				results[i].Score.RerankScore = scores[i]
+				importanceFactor := 0.5 + 0.5*results[i].Memory.Importance
+				results[i].Score.FinalScore = scores[i] * results[i].Score.DecayFactor * importanceFactor * results[i].Memory.Confidence
+			}
+			sort.Slice(results[:rerankN], func(i, j int) bool {
+				if results[i].Score.RerankScore != results[j].Score.RerankScore {
+					return results[i].Score.RerankScore > results[j].Score.RerankScore
+				}
+				return results[i].Score.FinalScore > results[j].Score.FinalScore
+			})
+		}
+	}
+
+	if q.MinScore > 0 {
+		filtered := results[:0]
+		for _, r := range results {
+			if r.Score.FinalScore >= q.MinScore || (r.Score.RerankScore > 0 && r.Score.RerankScore >= q.MinScore) {
+				filtered = append(filtered, r)
+			}
+		}
+		results = filtered
+	}
 
 	if len(results) > q.Limit {
 		results = results[:q.Limit]

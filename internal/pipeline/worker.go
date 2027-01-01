@@ -23,9 +23,10 @@ const (
 )
 
 type job struct {
-	kind   jobKind
-	memory domain.Memory
-	id     string
+	kind        jobKind
+	memory      domain.Memory
+	id          string
+	extractOpts ExtractOptions
 }
 
 // Worker asynchronously embeds newly added memories, removes vectors for forgotten memories,
@@ -150,6 +151,16 @@ func (w *Worker) EnqueueDelete(id string) {
 
 // EnqueueExtract schedules an episode for async Tier-2 LLM fact/entity extraction and contradiction resolution.
 func (w *Worker) EnqueueExtract(episode domain.Memory) {
+	w.EnqueueExtractWithOptions(episode, ExtractOptions{
+		Metadata:   episode.Metadata,
+		Categories: episode.Categories,
+		Immutable:  episode.Immutable,
+		ExpiresAt:  episode.ExpiresAt,
+	})
+}
+
+// EnqueueExtractWithOptions schedules an episode for async Tier-2 extraction with custom prompt/metadata options.
+func (w *Worker) EnqueueExtractWithOptions(episode domain.Memory, opts ExtractOptions) {
 	if !w.LLMEnabled() {
 		return
 	}
@@ -159,7 +170,7 @@ func (w *Worker) EnqueueExtract(episode domain.Memory) {
 		return
 	}
 	select {
-	case w.ch <- job{kind: jobExtract, memory: episode}:
+	case w.ch <- job{kind: jobExtract, memory: episode, extractOpts: opts}:
 	default:
 		slog.Warn("worker queue full, dropping async extract job", "memory_id", episode.ID)
 	}
@@ -185,7 +196,7 @@ func (w *Worker) handle(ctx context.Context, j job) {
 			slog.Warn("vector delete failed", "memory_id", j.id, "err", err)
 		}
 	case jobExtract:
-		if _, err := w.ExtractEpisode(ctx, j.memory); err != nil {
+		if _, err := w.ExtractEpisodeWithOptions(ctx, j.memory, j.extractOpts); err != nil {
 			slog.Warn("async llm extract failed", "memory_id", j.memory.ID, "err", err)
 		}
 	}

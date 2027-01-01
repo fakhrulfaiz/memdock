@@ -173,6 +173,7 @@ func (s *Store) Upsert(ctx context.Context, id string, vec []float32, meta vecto
 					"scope_user":    meta.Scope.User,
 					"scope_project": meta.Scope.Project,
 					"scope_agent":   meta.Scope.Agent,
+					"scope_run":     meta.Scope.Run,
 				},
 			},
 		},
@@ -203,6 +204,9 @@ func (s *Store) Search(ctx context.Context, vec []float32, filter vector.Filter,
 	}
 	if scope.Agent != "" {
 		must = append(must, map[string]any{"key": "scope_agent", "match": map[string]any{"value": scope.Agent}})
+	}
+	if scope.Run != "" {
+		must = append(must, map[string]any{"key": "scope_run", "match": map[string]any{"value": scope.Run}})
 	}
 
 	var out struct {

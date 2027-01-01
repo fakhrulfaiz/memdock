@@ -13,6 +13,7 @@ var (
 	ErrVersionConflict = errors.New("version conflict")
 	ErrBlockTooLarge   = errors.New("working block exceeds max_chars")
 	ErrInvalidInput    = errors.New("invalid input")
+	ErrImmutable       = errors.New("memory is immutable")
 )
 
 // MemoryType classifies a memory according to the CoALA taxonomy.
@@ -34,12 +35,13 @@ func (t MemoryType) Valid() bool {
 	}
 }
 
-// Scope isolates memories, blocks, and graph data across tenants, users, projects, and agents.
+// Scope isolates memories, blocks, and graph data across tenants, users, projects, agents, and runs.
 type Scope struct {
 	Namespace string `json:"namespace"`
 	User      string `json:"user,omitempty"`
 	Project   string `json:"project,omitempty"`
 	Agent     string `json:"agent,omitempty"`
+	Run       string `json:"run,omitempty"`
 }
 
 // Normalize trims whitespace and ensures Namespace defaults to "default".
@@ -51,6 +53,7 @@ func (s Scope) Normalize() Scope {
 	s.User = strings.TrimSpace(s.User)
 	s.Project = strings.TrimSpace(s.Project)
 	s.Agent = strings.TrimSpace(s.Agent)
+	s.Run = strings.TrimSpace(s.Run)
 	return s
 }
 
@@ -73,23 +76,40 @@ type Memory struct {
 	Content        string     `json:"content"`
 	ContentHash    string     `json:"content_hash,omitempty"`
 	Summary        string     `json:"summary,omitempty"`
-	SourceType     string     `json:"source_type,omitempty"`
-	SourceRef      string     `json:"source_ref,omitempty"`
-	Importance     float64    `json:"importance"`
-	Confidence     float64    `json:"confidence"`
-	Stability      float64    `json:"stability"` // Ebbinghaus half-life in days
-	AccessCount    int        `json:"access_count"`
-	LastAccessedAt time.Time  `json:"last_accessed_at"`
-	ValidFrom      time.Time  `json:"valid_from"`
-	ValidTo        *time.Time `json:"valid_to,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ExpiredAt      *time.Time `json:"expired_at,omitempty"`
+	SourceType     string         `json:"source_type,omitempty"`
+	SourceRef      string         `json:"source_ref,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+	Categories     []string       `json:"categories,omitempty"`
+	Immutable      bool           `json:"immutable,omitempty"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
+	Importance     float64        `json:"importance"`
+	Confidence     float64        `json:"confidence"`
+	Stability      float64        `json:"stability"` // Ebbinghaus half-life in days
+	AccessCount    int            `json:"access_count"`
+	LastAccessedAt time.Time      `json:"last_accessed_at"`
+	ValidFrom      time.Time      `json:"valid_from"`
+	ValidTo        *time.Time     `json:"valid_to,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
+	ExpiredAt      *time.Time     `json:"expired_at,omitempty"`
+}
+
+// MemoryPatch specifies optional fields to update in-place on an existing Memory.
+type MemoryPatch struct {
+	Content    *string
+	Summary    *string
+	Metadata   map[string]any
+	Categories []string
+	Importance *float64
+	ExpiresAt  *time.Time
+	ClearTTL   bool
 }
 
 // MemoryFilter narrows ListMemories queries.
 type MemoryFilter struct {
 	Scope          Scope
 	Type           MemoryType
+	Category       string
+	Filters        map[string]any
 	IncludeExpired bool
 	Limit          int
 }
@@ -151,12 +171,15 @@ type LexicalHit struct {
 
 // RecallQuery configures a hybrid retrieval call.
 type RecallQuery struct {
-	Query     string     `json:"query"`
-	Scope     Scope      `json:"scope"`
-	Type      MemoryType `json:"type,omitempty"`
-	AsOf      *time.Time `json:"as_of,omitempty"`
-	Limit     int        `json:"limit,omitempty"`
-	Reinforce bool       `json:"reinforce,omitempty"`
+	Query     string         `json:"query"`
+	Scope     Scope          `json:"scope"`
+	Type      MemoryType     `json:"type,omitempty"`
+	Category  string         `json:"category,omitempty"`
+	Filters   map[string]any `json:"filters,omitempty"`
+	MinScore  float64        `json:"min_score,omitempty"`
+	AsOf      *time.Time     `json:"as_of,omitempty"`
+	Limit     int            `json:"limit,omitempty"`
+	Reinforce bool           `json:"reinforce,omitempty"`
 }
 
 // ScoreBreakdown exposes every component of a RecallResult's final score for debugging.
@@ -165,6 +188,7 @@ type ScoreBreakdown struct {
 	VectorRank  int     `json:"vector_rank,omitempty"`
 	GraphRank   int     `json:"graph_rank,omitempty"`
 	GraphPPR    float64 `json:"graph_ppr,omitempty"`
+	RerankScore float64 `json:"rerank_score,omitempty"`
 	RRFScore    float64 `json:"rrf_score"`
 	DecayFactor float64 `json:"decay_factor"`
 	FinalScore  float64 `json:"final_score"`

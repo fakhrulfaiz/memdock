@@ -89,15 +89,65 @@
               <span class="pill">${esc(m.type)}</span>
               <span>${esc(m.id)}</span>
               ${m.scope && m.scope.project ? `<span class="pill">${esc(m.scope.project)}</span>` : ""}
+              ${m.scope && m.scope.run ? `<span class="pill">run:${esc(m.scope.run)}</span>` : ""}
+              ${m.immutable ? `<span class="pill">immutable</span>` : ""}
+              ${(m.categories || []).map((c) => `<span class="pill">#${esc(c)}</span>`).join("")}
               <span>imp=${m.importance.toFixed(2)}</span>
               <span>stab=${m.stability.toFixed(1)}d</span>
               <span>hits=${m.access_count}</span>
             </div>
-            <button class="btn danger small" data-forget="${esc(m.id)}">Forget</button>
+            <div style="display:flex;gap:6px">
+              <button class="btn secondary small" data-history="${esc(m.id)}">History</button>
+              ${m.immutable ? "" : `<button class="btn secondary small" data-edit-mem="${esc(m.id)}">Edit</button>`}
+              ${m.immutable ? "" : `<button class="btn danger small" data-forget="${esc(m.id)}">Forget</button>`}
+            </div>
           </div>
           <div class="item-body">${esc(m.content)}</div>
+          ${m.metadata && Object.keys(m.metadata).length ? `<div class="item-meta" style="margin-top:6px"><span>meta: ${esc(JSON.stringify(m.metadata))}</span></div>` : ""}
+          <div class="item-meta" id="hist-${esc(m.id)}" style="display:none;margin-top:6px;flex-direction:column;gap:4px"></div>
         </div>`).join("")
       : `<div class="muted">No memories in namespace "${esc(ns())}".</div>`;
+
+    document.querySelectorAll("[data-edit-mem]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const m = list.find((x) => x.id === btn.dataset.editMem);
+        if (!m) return;
+        const next = window.prompt("Update memory content:", m.content);
+        if (next === null || next.trim() === "" || next.trim() === m.content) return;
+        try {
+          await api(`/v1/memories/${encodeURIComponent(m.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ content: next.trim(), actor: "ui" }),
+          });
+          showToast("Memory updated");
+          refreshActive();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-history]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.history;
+        const box = $(`hist-${id}`);
+        if (!box) return;
+        if (box.style.display !== "none") {
+          box.style.display = "none";
+          return;
+        }
+        try {
+          const data = await api(`/v1/memories/${encodeURIComponent(id)}/history`);
+          const evs = data.history || [];
+          box.innerHTML = evs.length
+            ? evs.map((ev) => `<div><span class="pill">${esc(ev.action)}</span> <span>${esc(ev.created_at)}</span> <span>${esc(ev.detail_json)}</span></div>`).join("")
+            : `<span class="muted">No history events.</span>`;
+          box.style.display = "flex";
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
 
     document.querySelectorAll("[data-forget]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -236,16 +286,19 @@
   $("add-mem-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
+      const rawCats = ($("mem-categories").value || "").split(",").map((s) => s.trim()).filter(Boolean);
       const res = await api("/v1/memories", {
         method: "POST",
         body: JSON.stringify({
           content: $("mem-content").value,
           type: $("mem-type").value,
+          categories: rawCats,
           importance: parseFloat($("mem-importance").value) || 0.5,
           scope: { namespace: ns(), project: $("mem-project").value.trim() },
         }),
       });
       $("mem-content").value = "";
+      $("mem-categories").value = "";
       showToast(res.deduplicated ? "Duplicate memory already stored" : "Memory saved");
       refreshActive();
     } catch (err) {
@@ -314,6 +367,7 @@
               <div class="score-cell"><span>Lexical</span><strong>${r.score.lexical_rank || "-"}</strong></div>
               <div class="score-cell"><span>Vector</span><strong>${r.score.vector_rank || "-"}</strong></div>
               <div class="score-cell"><span>Graph PPR</span><strong>${(r.score.graph_ppr || 0).toFixed(4)}</strong></div>
+              ${r.score.rerank_score ? `<div class="score-cell"><span>Rerank</span><strong>${r.score.rerank_score.toFixed(4)}</strong></div>` : ""}
               <div class="score-cell"><span>RRF</span><strong>${r.score.rrf_score.toFixed(5)}</strong></div>
               <div class="score-cell"><span>Decay</span><strong>${r.score.decay_factor.toFixed(3)}</strong></div>
               <div class="score-cell"><span>Final</span><strong>${r.score.final_score.toFixed(5)}</strong></div>

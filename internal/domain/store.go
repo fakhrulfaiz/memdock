@@ -11,9 +11,11 @@ type Store interface {
 	// Memories
 	AddMemory(ctx context.Context, m Memory, supersedesID string) (Memory, bool, error)
 	GetMemory(ctx context.Context, id string) (Memory, error)
+	UpdateMemory(ctx context.Context, id string, patch MemoryPatch, actor string) (Memory, error)
 	ListMemories(ctx context.Context, filter MemoryFilter) ([]Memory, error)
 	ListAllActiveMemories(ctx context.Context) ([]Memory, error)
 	ForgetMemory(ctx context.Context, id, actor string) error
+	DeleteMemoriesByScope(ctx context.Context, scope Scope, actor string) ([]string, error)
 	ReinforceMemory(ctx context.Context, id string) error
 	SearchMemoriesFTS(ctx context.Context, scope Scope, memType MemoryType, ftsQuery string, includeExpired bool, limit int) ([]LexicalHit, error)
 	ListEvents(ctx context.Context, memoryID string, limit int) ([]MemoryEvent, error)

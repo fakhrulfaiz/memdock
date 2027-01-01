@@ -58,6 +58,9 @@ func MatchesFilter(meta Metadata, filter Filter) bool {
 	if filter.Scope.Agent != "" && meta.Scope.Agent != filter.Scope.Agent {
 		return false
 	}
+	if filter.Scope.Run != "" && meta.Scope.Run != filter.Scope.Run {
+		return false
+	}
 	return true
 }
 
