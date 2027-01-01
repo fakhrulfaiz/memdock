@@ -12,15 +12,71 @@ import (
 	"time"
 
 	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
 	"github.com/fakhrulfaiz/memdock/internal/retrieval"
 	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
+	"github.com/fakhrulfaiz/memdock/internal/vector"
+	"github.com/fakhrulfaiz/memdock/internal/vector/embedded"
 )
 
-// RunDataset auto-detects and evaluates a JSON benchmark file in one of three formats:
+// Options configures optional Tier-1 (Embedder) and Reranker evaluation during benchmarks.
+type Options struct {
+	Embedder embedder.Embedder
+	Reranker retrieval.Reranker
+}
+
+func embedMemories(ctx context.Context, emb embedder.Embedder, vs vector.Store, mems []domain.Memory) error {
+	if emb == nil || vs == nil || len(mems) == 0 {
+		return nil
+	}
+	const batchSize = 32
+	ensured := false
+	for start := 0; start < len(mems); start += batchSize {
+		end := start + batchSize
+		if end > len(mems) {
+			end = len(mems)
+		}
+		batch := mems[start:end]
+		texts := make([]string, len(batch))
+		for i, m := range batch {
+			texts[i] = m.Content
+		}
+		vecs, err := emb.Embed(ctx, texts)
+		if err != nil {
+			return fmt.Errorf("embed bench batch %d..%d: %w", start, end, err)
+		}
+		if !ensured && len(vecs) > 0 {
+			info := emb.Info()
+			if info.Dim == 0 {
+				info.Dim = len(vecs[0])
+			}
+			if err := vs.EnsureModel(ctx, info); err != nil {
+				return err
+			}
+			ensured = true
+		}
+		for i, m := range batch {
+			if i >= len(vecs) {
+				break
+			}
+			if err := vs.Upsert(ctx, m.ID, vecs[i], vector.Metadata{Scope: m.Scope}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// RunDataset auto-detects and evaluates a JSON benchmark file at Tier 0.
+func RunDataset(ctx context.Context, tempDir, datasetPath string, maxCases int) (Report, error) {
+	return RunDatasetWithOptions(ctx, tempDir, datasetPath, maxCases, Options{})
+}
+
+// RunDatasetWithOptions auto-detects and evaluates a JSON benchmark file (Tier 0, Tier 1 with Embedder, or +Reranker):
 //   - Native memdock JSON: {"memories":[...], "cases":[...]}
 //   - LoCoMo JSON (locomo10.json): [{"conversation": {...}, "qa": [...]}]
 //   - LongMemEval JSON (longmemeval_*.json): [{"question_id":..., "haystack_sessions":..., "question":..., "answer":...}]
-func RunDataset(ctx context.Context, tempDir, datasetPath string, maxCases int) (Report, error) {
+func RunDatasetWithOptions(ctx context.Context, tempDir, datasetPath string, maxCases int, opts Options) (Report, error) {
 	raw, err := os.ReadFile(datasetPath)
 	if err != nil {
 		return Report{}, fmt.Errorf("read dataset %s: %w", datasetPath, err)
@@ -31,7 +87,7 @@ func RunDataset(ctx context.Context, tempDir, datasetPath string, maxCases int) 
 	}
 
 	if strings.HasPrefix(trimmed, "{") {
-		return runNativeDataset(ctx, tempDir, raw, maxCases)
+		return runNativeDataset(ctx, tempDir, raw, maxCases, opts)
 	}
 	if !strings.HasPrefix(trimmed, "[") {
 		return Report{}, fmt.Errorf("unsupported dataset JSON root in %s", datasetPath)
@@ -46,10 +102,10 @@ func RunDataset(ctx context.Context, tempDir, datasetPath string, maxCases int) 
 		return Report{}, fmt.Errorf("dataset array is empty")
 	}
 	if _, ok := peek[0]["haystack_sessions"]; ok {
-		return runLongMemEval(ctx, tempDir, raw, maxCases)
+		return runLongMemEval(ctx, tempDir, raw, maxCases, opts)
 	}
 	if _, ok := peek[0]["conversation"]; ok {
-		return runLoCoMo(ctx, tempDir, raw, maxCases)
+		return runLoCoMo(ctx, tempDir, raw, maxCases, opts)
 	}
 	return Report{}, fmt.Errorf("unrecognized JSON array dataset format (expected LoCoMo 'conversation' or LongMemEval 'haystack_sessions')")
 }
@@ -68,7 +124,24 @@ type nativeDataset struct {
 	} `json:"cases"`
 }
 
-func runNativeDataset(ctx context.Context, tempDir string, raw []byte, maxCases int) (Report, error) {
+func setupBenchEngine(db *sqlite.DB, opts Options) (*retrieval.Engine, vector.Store, error) {
+	eng := retrieval.NewEngine(db)
+	var vs vector.Store
+	if opts.Embedder != nil {
+		var err error
+		vs, err = embedded.New(db.SQL())
+		if err != nil {
+			return nil, nil, err
+		}
+		eng = eng.WithVector(opts.Embedder, vs)
+	}
+	if opts.Reranker != nil {
+		eng = eng.WithReranker(opts.Reranker)
+	}
+	return eng, vs, nil
+}
+
+func runNativeDataset(ctx context.Context, tempDir string, raw []byte, maxCases int, opts Options) (Report, error) {
 	var ds nativeDataset
 	if err := json.Unmarshal(raw, &ds); err != nil {
 		return Report{}, fmt.Errorf("parse native dataset: %w", err)
@@ -78,10 +151,14 @@ func runNativeDataset(ctx context.Context, tempDir string, raw []byte, maxCases 
 		return Report{}, err
 	}
 	defer db.Close()
-	eng := retrieval.NewEngine(db)
+	eng, vs, err := setupBenchEngine(db, opts)
+	if err != nil {
+		return Report{}, err
+	}
 
+	var added []domain.Memory
 	for _, m := range ds.Memories {
-		_, _, err := db.AddMemory(ctx, domain.Memory{
+		mem, dedup, err := db.AddMemory(ctx, domain.Memory{
 			Scope:   domain.Scope{Namespace: m.Namespace},
 			Type:    domain.MemoryType(m.Type),
 			Content: m.Content,
@@ -89,6 +166,12 @@ func runNativeDataset(ctx context.Context, tempDir string, raw []byte, maxCases 
 		if err != nil {
 			return Report{}, err
 		}
+		if !dedup {
+			added = append(added, mem)
+		}
+	}
+	if err := embedMemories(ctx, opts.Embedder, vs, added); err != nil {
+		return Report{}, err
 	}
 
 	acc := newAccumulator("native")
@@ -129,7 +212,7 @@ type locomoSample struct {
 	QA           []locomoQA                 `json:"qa"`
 }
 
-func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int) (Report, error) {
+func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int, opts Options) (Report, error) {
 	var samples []locomoSample
 	if err := json.Unmarshal(raw, &samples); err != nil {
 		return Report{}, fmt.Errorf("parse LoCoMo dataset: %w", err)
@@ -139,7 +222,10 @@ func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int) (R
 		return Report{}, err
 	}
 	defer db.Close()
-	eng := retrieval.NewEngine(db)
+	eng, vs, err := setupBenchEngine(db, opts)
+	if err != nil {
+		return Report{}, err
+	}
 
 	acc := newAccumulator("locomo")
 	count := 0
@@ -147,6 +233,7 @@ func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int) (R
 		ns := fmt.Sprintf("locomo_%d", sIdx)
 		scope := domain.Scope{Namespace: ns}
 
+		var sampleMems []domain.Memory
 		// Ingest every session_<N> array in the conversation map.
 		for key, val := range sample.Conversation {
 			if !strings.HasPrefix(key, "session_") || strings.HasSuffix(key, "_date_time") {
@@ -165,14 +252,20 @@ func runLoCoMo(ctx context.Context, tempDir string, raw []byte, maxCases int) (R
 				if turn.Speaker != "" {
 					content = turn.Speaker + ": " + txt
 				}
-				_, _, _ = db.AddMemory(ctx, domain.Memory{
+				mem, dedup, err := db.AddMemory(ctx, domain.Memory{
 					Scope:      scope,
 					Type:       domain.MemoryEpisodic,
 					Content:    content,
 					SourceType: "locomo",
 					SourceRef:  turn.DiaID,
 				}, "")
+				if err == nil && !dedup {
+					sampleMems = append(sampleMems, mem)
+				}
 			}
+		}
+		if err := embedMemories(ctx, opts.Embedder, vs, sampleMems); err != nil {
+			return Report{}, err
 		}
 
 		for _, qa := range sample.QA {
@@ -214,7 +307,7 @@ type longMemEvalItem struct {
 	} `json:"haystack_sessions"`
 }
 
-func runLongMemEval(ctx context.Context, tempDir string, raw []byte, maxCases int) (Report, error) {
+func runLongMemEval(ctx context.Context, tempDir string, raw []byte, maxCases int, opts Options) (Report, error) {
 	var items []longMemEvalItem
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return Report{}, fmt.Errorf("parse LongMemEval dataset: %w", err)
@@ -224,7 +317,10 @@ func runLongMemEval(ctx context.Context, tempDir string, raw []byte, maxCases in
 		return Report{}, err
 	}
 	defer db.Close()
-	eng := retrieval.NewEngine(db)
+	eng, vs, err := setupBenchEngine(db, opts)
+	if err != nil {
+		return Report{}, err
+	}
 
 	acc := newAccumulator("longmemeval")
 	for i, item := range items {
@@ -234,6 +330,7 @@ func runLongMemEval(ctx context.Context, tempDir string, raw []byte, maxCases in
 		ns := fmt.Sprintf("lme_%d", i)
 		scope := domain.Scope{Namespace: ns}
 
+		var itemMems []domain.Memory
 		for sIdx, sess := range item.HaystackSessions {
 			sessID := strconv.Itoa(sIdx)
 			if sIdx < len(item.HaystackSessionID) {
@@ -244,14 +341,20 @@ func runLongMemEval(ctx context.Context, tempDir string, raw []byte, maxCases in
 				if txt == "" {
 					continue
 				}
-				_, _, _ = db.AddMemory(ctx, domain.Memory{
+				mem, dedup, err := db.AddMemory(ctx, domain.Memory{
 					Scope:      scope,
 					Type:       domain.MemoryEpisodic,
 					Content:    txt,
 					SourceType: "longmemeval",
 					SourceRef:  sessID,
 				}, "")
+				if err == nil && !dedup {
+					itemMems = append(itemMems, mem)
+				}
 			}
+		}
+		if err := embedMemories(ctx, opts.Embedder, vs, itemMems); err != nil {
+			return Report{}, err
 		}
 
 		isAbstention := strings.HasSuffix(item.QuestionID, "_abs")

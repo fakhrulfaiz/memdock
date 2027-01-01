@@ -715,6 +715,7 @@ func runBench(ctx context.Context, args []string, stdout io.Writer) error {
 	dataset := fs.String("dataset", "", "Path to LoCoMo, LongMemEval, or native JSON dataset (empty = built-in suite)")
 	maxCases := fs.Int("max", 0, "Optional maximum number of QA cases to evaluate (0 = all)")
 	asJSON := fs.Bool("json", false, "Output JSON report")
+	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -725,9 +726,23 @@ func runBench(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer os.RemoveAll(dir)
 
+	var emb embedder.Embedder
+	switch strings.ToLower(strings.TrimSpace(vf.embedder)) {
+	case "", "none":
+	case "openai":
+		emb = embedder.NewOpenAI(vf.embedURL, vf.embedKey, vf.embedModel, 0)
+	case "ollama":
+		emb = embedder.NewOllama(vf.embedURL, vf.embedModel, 0)
+	default:
+		return fmt.Errorf("unknown embedder %q (use none, openai, or ollama)", vf.embedder)
+	}
+
 	var rep bench.Report
 	if strings.TrimSpace(*dataset) != "" {
-		rep, err = bench.RunDataset(ctx, dir, *dataset, *maxCases)
+		rep, err = bench.RunDatasetWithOptions(ctx, dir, *dataset, *maxCases, bench.Options{
+			Embedder: emb,
+			Reranker: buildReranker(vf),
+		})
 	} else {
 		rep, err = bench.Run(ctx, dir)
 	}

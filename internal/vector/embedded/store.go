@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coder/hnsw"
-
 	"github.com/fakhrulfaiz/memdock/internal/domain"
 	"github.com/fakhrulfaiz/memdock/internal/embedder"
 	"github.com/fakhrulfaiz/memdock/internal/vector"
@@ -38,7 +36,7 @@ type Store struct {
 	mu         sync.RWMutex
 	dim        int
 	entries    map[string]entry
-	graph      *hnsw.Graph[string]
+	graph      *hnswIndex
 	tombstones int
 }
 
@@ -120,13 +118,15 @@ func isZeroVec(v []float32) bool {
 }
 
 func (s *Store) rebuildHNSWLocked() {
-	g := hnsw.NewGraph[string]()
-	g.Distance = hnsw.CosineDistance
-	g.M = 16
-	g.EfSearch = 64
+	g := newHNSWIndex()
+	if g == nil {
+		s.graph = nil
+		s.tombstones = 0
+		return
+	}
 	for id, e := range s.entries {
 		if len(e.vec) == s.dim && !isZeroVec(e.vec) {
-			g.Add(hnsw.MakeNode(id, e.vec))
+			g.Add(id, e.vec)
 		}
 	}
 	s.graph = g
@@ -255,10 +255,10 @@ func (s *Store) Upsert(ctx context.Context, id string, vec []float32, meta vecto
 			if s.tombstones >= 256 || s.tombstones*10 >= len(s.entries) {
 				s.rebuildHNSWLocked()
 			} else if !isZeroVec(cp) {
-				s.graph.Add(hnsw.MakeNode(id, cp))
+				s.graph.Add(id, cp)
 			}
 		} else {
-			s.graph.Add(hnsw.MakeNode(id, cp))
+			s.graph.Add(id, cp)
 		}
 	} else if len(s.entries) >= hnswThreshold {
 		s.rebuildHNSWLocked()
@@ -309,14 +309,14 @@ func (s *Store) Search(_ context.Context, vec []float32, filter vector.Filter, k
 		if fetchK < 32 {
 			fetchK = 32
 		}
-		nodes := s.graph.Search(vec, fetchK)
-		for _, n := range nodes {
-			e, ok := s.entries[n.Key]
+		keys := s.graph.Search(vec, fetchK)
+		for _, key := range keys {
+			e, ok := s.entries[key]
 			if !ok || !vector.MatchesFilter(e.meta, filter) {
 				continue
 			}
 			hits = append(hits, vector.ScoredID{
-				ID:    n.Key,
+				ID:    key,
 				Score: vector.CosineSimilarity(vec, e.vec),
 			})
 		}
