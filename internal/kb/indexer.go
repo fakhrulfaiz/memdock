@@ -9,11 +9,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/fakhrulfaiz/memdock/internal/domain"
+	"github.com/fakhrulfaiz/memdock/internal/embedder"
 	"github.com/fakhrulfaiz/memdock/internal/retrieval"
 )
 
@@ -32,6 +36,9 @@ var allowedExts = map[string]string{
 	".yml":  "application/yaml",
 	".toml": "application/toml",
 	".sql":  "application/sql",
+	".html": "text/html",
+	".htm":  "text/html",
+	".pdf":  "application/pdf",
 }
 
 var skipDirs = map[string]bool{
@@ -54,12 +61,26 @@ type IndexStats struct {
 
 // Indexer indexes and watches local files into domain.Store's Knowledge Base tables.
 type Indexer struct {
-	store domain.Store
+	store    domain.Store
+	embedder embedder.Embedder
+	reranker retrieval.Reranker
 }
 
 // NewIndexer creates a Knowledge Base Indexer.
 func NewIndexer(store domain.Store) *Indexer {
 	return &Indexer{store: store}
+}
+
+// WithEmbedder enables hybrid BM25 + semantic vector search on Knowledge Base chunks.
+func (idx *Indexer) WithEmbedder(emb embedder.Embedder) *Indexer {
+	idx.embedder = emb
+	return idx
+}
+
+// WithReranker attaches an optional cross-encoder/HTTP reranker for KB search results.
+func (idx *Indexer) WithReranker(r retrieval.Reranker) *Indexer {
+	idx.reranker = r
+	return idx
 }
 
 // IndexPath indexes a single file or recursively walks a directory into namespace.
@@ -156,7 +177,17 @@ func (idx *Indexer) indexOne(ctx context.Context, namespace, path string, stats 
 
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:])
-	chunks := ChunkDocument(string(raw), defaultMaxChunkChars, ext == ".md")
+
+	text := string(raw)
+	mdHeadings := ext == ".md"
+	switch ext {
+	case ".html", ".htm":
+		text = ExtractHTMLText(raw)
+		mdHeadings = true
+	case ".pdf":
+		text = ExtractPDFText(raw)
+	}
+	chunks := ChunkDocument(text, defaultMaxChunkChars, mdHeadings)
 	if len(chunks) == 0 {
 		stats.Skipped++
 		return stats, nil
@@ -176,27 +207,146 @@ func (idx *Indexer) indexOne(ctx context.Context, namespace, path string, stats 
 	} else {
 		stats.Indexed++
 		stats.Chunks += doc.ChunkCount
+		if idx.embedder != nil {
+			_ = idx.embedDocChunks(ctx, namespace, doc.ID)
+		}
 	}
 	return stats, nil
 }
 
-// Search sanitizes rawQuery and runs BM25 search strictly over the Knowledge Base.
-func (idx *Indexer) Search(ctx context.Context, namespace, rawQuery string, limit int) ([]domain.KBSearchHit, error) {
-	fts := retrieval.SanitizeFTSQuery(rawQuery)
-	if fts == "" {
-		return []domain.KBSearchHit{}, nil
-	}
-	hits, err := idx.store.SearchKB(ctx, namespace, fts, limit)
+func (idx *Indexer) embedDocChunks(ctx context.Context, namespace, docID string) error {
+	chunks, err := idx.store.ListKBChunks(ctx, namespace)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if hits == nil {
-		hits = []domain.KBSearchHit{}
+	var target []domain.KBChunk
+	for _, c := range chunks {
+		if docID == "" || c.DocID == docID {
+			target = append(target, c)
+		}
 	}
-	return hits, nil
+	const batchSize = 32
+	for start := 0; start < len(target); start += batchSize {
+		end := start + batchSize
+		if end > len(target) {
+			end = len(target)
+		}
+		batch := target[start:end]
+		texts := make([]string, len(batch))
+		for i, c := range batch {
+			if c.Heading != "" {
+				texts[i] = c.Heading + "\n" + c.Text
+			} else {
+				texts[i] = c.Text
+			}
+		}
+		vecs, err := idx.embedder.Embed(ctx, texts)
+		if err != nil {
+			return err
+		}
+		for i, c := range batch {
+			if err := idx.store.UpsertKBEmbedding(ctx, c.ChunkID, c.DocID, namespace, vecs[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// Watch indexes root once and then watches subdirectories with fsnotify until ctx is canceled.
+// ReindexKB embeds all Knowledge Base chunks in namespace using the configured Embedder.
+func (idx *Indexer) ReindexKB(ctx context.Context, namespace string) (int, error) {
+	if idx.embedder == nil {
+		return 0, fmt.Errorf("kb reindex requires an embedder")
+	}
+	chunks, err := idx.store.ListKBChunks(ctx, namespace)
+	if err != nil {
+		return 0, err
+	}
+	if err := idx.embedDocChunks(ctx, namespace, ""); err != nil {
+		return 0, err
+	}
+	return len(chunks), nil
+}
+
+// Search runs BM25 (and optional Vector RRF + Reranker) search strictly over the Knowledge Base.
+func (idx *Indexer) Search(ctx context.Context, namespace, rawQuery string, limit int) ([]domain.KBSearchHit, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	candLimit := limit * 3
+	if candLimit < 20 {
+		candLimit = 20
+	}
+
+	var ftsHits []domain.KBSearchHit
+	if fts := retrieval.SanitizeFTSQuery(rawQuery); fts != "" {
+		var err error
+		ftsHits, err = idx.store.SearchKB(ctx, namespace, fts, candLimit)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var vecHits []domain.KBSearchHit
+	if idx.embedder != nil && strings.TrimSpace(rawQuery) != "" {
+		if vecs, err := idx.embedder.Embed(ctx, []string{rawQuery}); err == nil && len(vecs) == 1 {
+			if vh, err := idx.store.SearchKBVectors(ctx, namespace, vecs[0], candLimit); err == nil {
+				vecHits = vh
+			}
+		}
+	}
+
+	// If no vector hits, return FTS directly; otherwise fuse via RRF (k=60).
+	var merged []domain.KBSearchHit
+	if len(vecHits) == 0 {
+		merged = ftsHits
+	} else {
+		const rrfK = 60.0
+		byID := make(map[int64]domain.KBSearchHit, len(ftsHits)+len(vecHits))
+		scores := make(map[int64]float64, len(ftsHits)+len(vecHits))
+		for i, h := range ftsHits {
+			byID[h.ChunkID] = h
+			scores[h.ChunkID] += 1.0 / (rrfK + float64(i+1))
+		}
+		for i, h := range vecHits {
+			byID[h.ChunkID] = h
+			scores[h.ChunkID] += 1.0 / (rrfK + float64(i+1))
+		}
+		for id, h := range byID {
+			h.Score = scores[id]
+			merged = append(merged, h)
+		}
+		sort.Slice(merged, func(i, j int) bool {
+			if merged[i].Score != merged[j].Score {
+				return merged[i].Score > merged[j].Score
+			}
+			return merged[i].ChunkID < merged[j].ChunkID
+		})
+	}
+
+	if idx.reranker != nil && len(merged) > 1 {
+		docs := make([]string, len(merged))
+		for i, h := range merged {
+			docs[i] = h.Text
+		}
+		if rScores, err := idx.reranker.Rerank(ctx, rawQuery, docs); err == nil && len(rScores) == len(merged) {
+			for i := range merged {
+				merged[i].Score = rScores[i]
+			}
+			sort.Slice(merged, func(i, j int) bool { return merged[i].Score > merged[j].Score })
+		}
+	}
+
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	if merged == nil {
+		merged = []domain.KBSearchHit{}
+	}
+	return merged, nil
+}
+
+// Watch indexes root once and watches for Create/Write/Remove/Rename events with 300ms per-path debouncing.
 func (idx *Indexer) Watch(ctx context.Context, namespace, root string) error {
 	if _, err := idx.IndexPath(ctx, namespace, root); err != nil {
 		return err
@@ -212,15 +362,48 @@ func (idx *Indexer) Watch(ctx context.Context, namespace, root string) error {
 	if err != nil {
 		return err
 	}
-	_ = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || !d.IsDir() {
-			return nil
+	fi, err := os.Stat(absRoot)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		if err := watcher.Add(filepath.Dir(absRoot)); err != nil {
+			return err
 		}
-		if path != absRoot && (strings.HasPrefix(d.Name(), ".") || skipDirs[d.Name()]) {
-			return filepath.SkipDir
+	} else {
+		_ = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || !d.IsDir() {
+				return nil
+			}
+			if path != absRoot && (strings.HasPrefix(d.Name(), ".") || skipDirs[d.Name()]) {
+				return filepath.SkipDir
+			}
+			return watcher.Add(path)
+		})
+	}
+
+	var mu sync.Mutex
+	timers := make(map[string]*time.Timer)
+	schedule := func(path string, fn func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		if t, ok := timers[path]; ok {
+			t.Stop()
 		}
-		return watcher.Add(path)
-	})
+		timers[path] = time.AfterFunc(200*time.Millisecond, func() {
+			mu.Lock()
+			delete(timers, path)
+			mu.Unlock()
+			fn()
+		})
+	}
+	defer func() {
+		mu.Lock()
+		for _, t := range timers {
+			t.Stop()
+		}
+		mu.Unlock()
+	}()
 
 	for {
 		select {
@@ -230,16 +413,31 @@ func (idx *Indexer) Watch(ctx context.Context, namespace, root string) error {
 			if !ok {
 				return nil
 			}
+			if !fi.IsDir() && ev.Name != absRoot {
+				continue
+			}
+			if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+				p := ev.Name
+				schedule(p, func() {
+					_ = idx.store.DeleteKBDocumentByPath(ctx, namespace, p)
+				})
+				continue
+			}
 			if ev.Has(fsnotify.Write) || ev.Has(fsnotify.Create) {
-				if fi, err := os.Stat(ev.Name); err == nil && fi.IsDir() {
-					if !strings.HasPrefix(filepath.Base(ev.Name), ".") && !skipDirs[filepath.Base(ev.Name)] {
-						_ = watcher.Add(ev.Name)
+				p := ev.Name
+				if st, err := os.Stat(p); err == nil && st.IsDir() {
+					base := filepath.Base(p)
+					if !strings.HasPrefix(base, ".") && !skipDirs[base] {
+						_ = watcher.Add(p)
+						_, _ = idx.IndexPath(ctx, namespace, p)
 					}
 					continue
 				}
-				if _, err := idx.indexOne(ctx, namespace, ev.Name, IndexStats{}); err != nil {
-					slog.Warn("kb watch reindex failed", "path", ev.Name, "err", err)
-				}
+				schedule(p, func() {
+					if _, err := idx.indexOne(ctx, namespace, p, IndexStats{}); err != nil {
+						slog.Warn("kb watch reindex failed", "path", p, "err", err)
+					}
+				})
 			}
 		case err, ok := <-watcher.Errors:
 			if !ok {

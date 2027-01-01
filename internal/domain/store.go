@@ -34,8 +34,12 @@ type Store interface {
 	// Knowledge Base (strictly separated from Memory)
 	UpsertKBDocument(ctx context.Context, doc KBDocument, chunks []KBChunk) (KBDocument, bool, error)
 	ListKBDocuments(ctx context.Context, namespace string, limit int) ([]KBDocument, error)
+	ListKBChunks(ctx context.Context, namespace string) ([]KBChunk, error)
 	DeleteKBDocument(ctx context.Context, id string) error
+	DeleteKBDocumentByPath(ctx context.Context, namespace, sourcePath string) error
 	SearchKB(ctx context.Context, namespace, ftsQuery string, limit int) ([]KBSearchHit, error)
+	UpsertKBEmbedding(ctx context.Context, chunkID int64, docID, namespace string, vec []float32) error
+	SearchKBVectors(ctx context.Context, namespace string, queryVec []float32, limit int) ([]KBSearchHit, error)
 
 	Close() error
 }

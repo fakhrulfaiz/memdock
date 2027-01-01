@@ -183,6 +183,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks_fts USING fts5(
 );
 `,
 	},
+	{
+		version: 4,
+		name:    "knowledge_base_embeddings",
+		sql: `
+CREATE TABLE IF NOT EXISTS kb_embeddings (
+	chunk_id   INTEGER PRIMARY KEY REFERENCES kb_chunks(chunk_id) ON DELETE CASCADE,
+	doc_id     TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
+	namespace  TEXT NOT NULL,
+	dim        INTEGER NOT NULL,
+	vector_blob BLOB NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_embeddings_ns ON kb_embeddings(namespace);
+`,
+	},
 }
 
 func (db *DB) migrate() error {

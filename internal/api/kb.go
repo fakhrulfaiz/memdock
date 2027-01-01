@@ -49,7 +49,7 @@ func (s *server) handleIndexKB(w http.ResponseWriter, r *http.Request) {
 	if req.Namespace == "" {
 		req.Namespace = "default"
 	}
-	stats, err := kb.NewIndexer(s.store).IndexPath(r.Context(), req.Namespace, safePath)
+	stats, err := kb.NewIndexer(s.store).WithEmbedder(s.opts.Embedder).IndexPath(r.Context(), req.Namespace, safePath)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -70,7 +70,7 @@ func (s *server) handleSearchKB(w http.ResponseWriter, r *http.Request) {
 	if req.Namespace == "" {
 		req.Namespace = "default"
 	}
-	hits, err := kb.NewIndexer(s.store).Search(r.Context(), req.Namespace, req.Query, req.Limit)
+	hits, err := kb.NewIndexer(s.store).WithEmbedder(s.opts.Embedder).Search(r.Context(), req.Namespace, req.Query, req.Limit)
 	if err != nil {
 		writeDomainError(w, err)
 		return

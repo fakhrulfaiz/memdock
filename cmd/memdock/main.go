@@ -30,6 +30,7 @@ import (
 	"github.com/fakhrulfaiz/memdock/internal/store/sqlite"
 	"github.com/fakhrulfaiz/memdock/internal/vector"
 	"github.com/fakhrulfaiz/memdock/internal/vector/embedded"
+	"github.com/fakhrulfaiz/memdock/internal/vector/pgvector"
 	"github.com/fakhrulfaiz/memdock/internal/vector/qdrant"
 )
 
@@ -42,6 +43,8 @@ type vectorFlags struct {
 	qdrantURL  string
 	qdrantKey  string
 	qdrantCol  string
+	pgDSN      string
+	pgTable    string
 	llmProv    string
 	llmURL     string
 	llmModel   string
@@ -54,10 +57,12 @@ func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
 	fs.StringVar(&vf.embedURL, "embed-url", os.Getenv("MEMDOCK_EMBED_URL"), "Embedder base URL")
 	fs.StringVar(&vf.embedModel, "embed-model", os.Getenv("MEMDOCK_EMBED_MODEL"), "Embedding model name")
 	fs.StringVar(&vf.embedKey, "embed-key", os.Getenv("MEMDOCK_EMBED_API_KEY"), "Embedder API key")
-	fs.StringVar(&vf.backend, "vector", envOr("MEMDOCK_VECTOR", "embedded"), "Vector store: embedded | qdrant")
+	fs.StringVar(&vf.backend, "vector", envOr("MEMDOCK_VECTOR", "embedded"), "Vector store: embedded | qdrant | pgvector")
 	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMDOCK_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
 	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMDOCK_QDRANT_API_KEY"), "Qdrant API key")
 	fs.StringVar(&vf.qdrantCol, "qdrant-collection", envOr("MEMDOCK_QDRANT_COLLECTION", "memdock_memories"), "Qdrant collection name")
+	fs.StringVar(&vf.pgDSN, "pg-dsn", os.Getenv("MEMDOCK_PG_DSN"), "PostgreSQL DSN for --vector pgvector")
+	fs.StringVar(&vf.pgTable, "pg-table", envOr("MEMDOCK_PG_TABLE", "memdock_vectors"), "PostgreSQL table for --vector pgvector")
 	fs.StringVar(&vf.llmProv, "llm", envOr("MEMDOCK_LLM", "none"), "Optional Tier-2 LLM: none | openai | ollama")
 	fs.StringVar(&vf.llmURL, "llm-url", os.Getenv("MEMDOCK_LLM_URL"), "LLM base URL")
 	fs.StringVar(&vf.llmModel, "llm-model", os.Getenv("MEMDOCK_LLM_MODEL"), "LLM model name")
@@ -85,7 +90,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func buildVectorStack(db *sqlite.DB, vf *vectorFlags) (embedder.Embedder, vector.Store, error) {
+func buildVectorStack(ctx context.Context, db *sqlite.DB, vf *vectorFlags) (embedder.Embedder, vector.Store, error) {
 	var emb embedder.Embedder
 	switch strings.ToLower(strings.TrimSpace(vf.embedder)) {
 	case "", "none":
@@ -105,8 +110,10 @@ func buildVectorStack(db *sqlite.DB, vf *vectorFlags) (embedder.Embedder, vector
 		vs, err = embedded.New(db.SQL())
 	case "qdrant":
 		vs = qdrant.New(vf.qdrantURL, vf.qdrantKey, vf.qdrantCol)
+	case "pgvector":
+		vs, err = pgvector.New(ctx, vf.pgDSN, vf.pgTable)
 	default:
-		return nil, nil, fmt.Errorf("unknown vector store %q (use embedded or qdrant)", vf.backend)
+		return nil, nil, fmt.Errorf("unknown vector store %q (use embedded, qdrant, or pgvector)", vf.backend)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -161,7 +168,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "kb":
 		return runKB(ctx, rest, stdout)
 	case "bench":
-		return runBench(ctx, stdout)
+		return runBench(ctx, rest, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -194,6 +201,8 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
 	apiKey := fs.String("api-key", os.Getenv("MEMDOCK_API_KEY"), "Optional Bearer API key for /v1/* and /mcp")
 	kbRoot := fs.String("kb-root", os.Getenv("MEMDOCK_KB_ROOT"), "Comma-separated allowed root directories for HTTP /v1/kb/index")
+	dedupThreshold := fs.Float64("dedup-threshold", 0, "Optional Tier-1 cosine near-duplicate threshold (e.g. 0.92; 0 disables)")
+	reflectEvery := fs.Duration("reflect-every", 0, "Optional interval for automatic Tier-2 reflection (e.g. 24h; 0 disables)")
 	vf := bindVectorFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -205,7 +214,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer db.Close()
 
-	emb, vs, err := buildVectorStack(db, vf)
+	emb, vs, err := buildVectorStack(ctx, db, vf)
 	if err != nil {
 		return err
 	}
@@ -220,6 +229,9 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	eng := retrieval.NewEngine(db).WithVector(emb, vs)
 	worker := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
 	worker.Start(ctx)
+	if *reflectEvery > 0 {
+		worker.StartReflectScheduler(ctx, *reflectEvery, []string{"default"})
+	}
 	defer worker.Stop()
 
 	mcpSrv := mcpserver.NewServerWithWorker(db, eng, worker)
@@ -239,13 +251,14 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 
 	handler := api.NewHandler(db, eng, api.Options{
-		APIKey:        *apiKey,
-		MCPHandler:    mcpHTTP,
-		Worker:        worker,
-		Embedder:      emb,
-		LLM:           llmClient,
-		VectorBackend: vecBackend,
-		KBRoots:       kbRoots,
+		APIKey:         *apiKey,
+		MCPHandler:     mcpHTTP,
+		Worker:         worker,
+		Embedder:       emb,
+		LLM:            llmClient,
+		VectorBackend:  vecBackend,
+		KBRoots:        kbRoots,
+		DedupThreshold: *dedupThreshold,
 	})
 
 	srv := &http.Server{
@@ -287,7 +300,7 @@ func runMCP(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 
-	emb, vs, err := buildVectorStack(db, vf)
+	emb, vs, err := buildVectorStack(ctx, db, vf)
 	if err != nil {
 		return err
 	}
@@ -330,7 +343,7 @@ func runReflect(ctx context.Context, args []string, stdout io.Writer) error {
 	if llmClient == nil {
 		return errors.New("reflect requires --llm (openai or ollama)")
 	}
-	emb, vs, err := buildVectorStack(db, vf)
+	emb, vs, err := buildVectorStack(ctx, db, vf)
 	if err != nil {
 		return err
 	}
@@ -364,7 +377,7 @@ func runReindex(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer db.Close()
 
-	emb, vs, err := buildVectorStack(db, vf)
+	emb, vs, err := buildVectorStack(ctx, db, vf)
 	if err != nil {
 		return err
 	}
@@ -604,13 +617,14 @@ func runGraph(ctx context.Context, args []string, stdout io.Writer) error {
 
 func runKB(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("kb requires subcommand: index | watch | list | search")
+		return errors.New("kb requires subcommand: index | watch | list | search | reindex")
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("kb "+sub, flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
 	ns := fs.String("namespace", "default", "Namespace")
 	limit := fs.Int("limit", 10, "Maximum results")
+	vf := bindVectorFlags(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -620,7 +634,14 @@ func runKB(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer db.Close()
-	idx := kb.NewIndexer(db)
+	emb, vs, err := buildVectorStack(ctx, db, vf)
+	if err != nil {
+		return err
+	}
+	if vs != nil {
+		defer vs.Close()
+	}
+	idx := kb.NewIndexer(db).WithEmbedder(emb)
 
 	switch sub {
 	case "index":
@@ -632,6 +653,13 @@ func runKB(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(stdout, "indexed=%d unchanged=%d skipped=%d chunks=%d\n", st.Indexed, st.Unchanged, st.Skipped, st.Chunks)
+		return nil
+	case "reindex":
+		n, err := idx.ReindexKB(ctx, *ns)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "reindexed %d kb chunks (namespace=%s)\n", n, *ns)
 		return nil
 	case "watch":
 		if fs.NArg() != 1 {
@@ -666,19 +694,35 @@ func runKB(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 }
 
-func runBench(ctx context.Context, stdout io.Writer) error {
+func runBench(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
+	dataset := fs.String("dataset", "", "Path to LoCoMo, LongMemEval, or native JSON dataset (empty = built-in suite)")
+	maxCases := fs.Int("max", 0, "Optional maximum number of QA cases to evaluate (0 = all)")
+	asJSON := fs.Bool("json", false, "Output JSON report")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
 	dir, err := os.MkdirTemp("", "memdock-bench-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 
-	rep, err := bench.Run(ctx, dir)
+	var rep bench.Report
+	if strings.TrimSpace(*dataset) != "" {
+		rep, err = bench.RunDataset(ctx, dir, *dataset, *maxCases)
+	} else {
+		rep, err = bench.Run(ctx, dir)
+	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "memdock benchmark: %d/%d passed | Recall@5=%.0f%% | MRR=%.2f | Abstention=%.0f%% | p50=%s p95=%s\n",
-		rep.Passed, rep.Total, rep.RecallAt5*100, rep.MRR, rep.Abstention*100, rep.P50Latency, rep.P95Latency)
+	if *asJSON {
+		return json.NewEncoder(stdout).Encode(rep)
+	}
+	fmt.Fprintf(stdout, "memdock benchmark [%s]: %d/%d passed | Recall@1=%.0f%% | Recall@5=%.0f%% | MRR=%.2f | Abstention=%.0f%% | p50=%s p95=%s\n",
+		rep.Format, rep.Passed, rep.Total, rep.RecallAt1*100, rep.RecallAt5*100, rep.MRR, rep.Abstention*100, rep.P50Latency, rep.P95Latency)
 	for _, c := range rep.Cases {
 		mark := "PASS"
 		if !c.Passed {

@@ -93,21 +93,25 @@ Compact MCP tools exposed:
 ./bin/memdock graph link Payments uses Postgres
 ./bin/memdock graph query
 
-# Local Knowledge Base (strictly separated from Memory)
+# Local Knowledge Base (strictly separated from Memory; supports .md, .txt, code, .html, .pdf)
 ./bin/memdock kb index ./docs
 ./bin/memdock kb search "Personalized PageRank"
+./bin/memdock kb reindex --embedder ollama --embed-model nomic-embed-text
 ./bin/memdock kb watch ./docs
 
-# Tier 1: Enable semantic vectors (Ollama or OpenAI-compatible; embedded or Qdrant)
+# Tier 1: Enable semantic vectors (Ollama or OpenAI-compatible; embedded, Qdrant, or Postgres pgvector)
 ./bin/memdock reindex --embedder ollama --embed-model nomic-embed-text
-./bin/memdock serve   --embedder ollama --embed-model nomic-embed-text --vector embedded
+./bin/memdock serve   --embedder ollama --embed-model nomic-embed-text --vector embedded --dedup-threshold 0.92
+./bin/memdock serve   --embedder openai --embed-key "$OPENAI_API_KEY" --vector pgvector --pg-dsn "$MEMDOCK_PG_DSN"
 
-# Tier 2: Enable async LLM extraction + Hindsight reflection
-./bin/memdock serve   --llm ollama --llm-model llama3.2 --embedder ollama --embed-model nomic-embed-text
+# Tier 2: Enable async LLM extraction + scheduled Hindsight reflection
+./bin/memdock serve   --llm ollama --llm-model llama3.2 --reflect-every 24h --embedder ollama --embed-model nomic-embed-text
 ./bin/memdock reflect --llm ollama --llm-model llama3.2
 
-# Run built-in LoCoMo / LongMemEval-style memory benchmark
+# Run built-in or external LoCoMo / LongMemEval JSON benchmarks
 ./bin/memdock bench
+./bin/memdock bench --dataset locomo10.json --json
+./bin/memdock bench --dataset longmemeval_s.json --max 100
 ```
 
 ---
@@ -159,7 +163,7 @@ memdock benchmark: 6/6 passed | Recall@5=100% | MRR=0.71 | Abstention=100% | p50
 | **Multi-Hop Graph PPR** | Yes (pure Go) | No | Traversal | No | No |
 | **Working Blocks** | Yes (versioned) | No | No | Yes | No |
 | **Local Knowledge Base** | Yes (strictly separated) | No | No | Archival | Yes |
-| **Pluggable Vector Store** | Embedded SQLite+HNSW + Qdrant | Qdrant/Chroma/etc. | Neo4j/FalkorDB | pgvector | SQLite |
+| **Pluggable Vector Store** | Embedded SQLite+HNSW + Qdrant + pgvector | Qdrant/Chroma/etc. | Neo4j/FalkorDB | pgvector | SQLite |
 | **Embedded Inspector UI** | Yes (Memories, Graph, KB, Score Debugger) | Separate React app | Cloud / separate | Web UI | CLI |
 
 ---

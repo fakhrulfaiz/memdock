@@ -29,6 +29,8 @@ type Options struct {
 	VectorBackend string
 	// KBRoots restricts POST /v1/kb/index to explicit allowed directories (empty disables HTTP path indexing).
 	KBRoots []string
+	// DedupThreshold, when > 0 (e.g. 0.92) and Tier-1 is enabled, rejects/dedups near-duplicate memories by cosine similarity.
+	DedupThreshold float64
 }
 
 type sseHub struct {

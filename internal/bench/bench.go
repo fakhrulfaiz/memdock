@@ -25,14 +25,16 @@ type CaseResult struct {
 
 // Report summarizes an entire benchmark run.
 type Report struct {
-	Total       int           `json:"total"`
-	Passed      int           `json:"passed"`
-	RecallAt5   float64       `json:"recall_at_5"`
-	MRR         float64       `json:"mrr"`
-	Abstention  float64       `json:"abstention_accuracy"`
-	P50Latency  time.Duration `json:"p50_latency_ns"`
-	P95Latency  time.Duration `json:"p95_latency_ns"`
-	Cases       []CaseResult  `json:"cases"`
+	Format     string        `json:"format,omitempty"`
+	Total      int           `json:"total"`
+	Passed     int           `json:"passed"`
+	RecallAt1  float64       `json:"recall_at_1"`
+	RecallAt5  float64       `json:"recall_at_5"`
+	MRR        float64       `json:"mrr"`
+	Abstention float64       `json:"abstention_accuracy"`
+	P50Latency time.Duration `json:"p50_latency_ns"`
+	P95Latency time.Duration `json:"p95_latency_ns"`
+	Cases      []CaseResult  `json:"cases"`
 }
 
 // Run executes the built-in multi-session evaluation suite in a temporary SQLite DB.
@@ -113,9 +115,10 @@ func Run(ctx context.Context, tempDir string) (Report, error) {
 	}
 
 	var (
-		rep          Report
+		rep          = Report{Format: "builtin"}
 		latencies    []time.Duration
 		recallCases  int
+		recallAt1    int
 		recallHits   int
 		mrrSum       float64
 		abstainCases int
@@ -153,6 +156,9 @@ func Run(ctx context.Context, tempDir string) (Report, error) {
 			cr.Passed = cr.Rank > 0 && cr.Rank <= 5 && !forbiddenHit
 			if cr.Passed {
 				recallHits++
+				if cr.Rank == 1 {
+					recallAt1++
+				}
 				mrrSum += 1.0 / float64(cr.Rank)
 			}
 		}
@@ -164,6 +170,7 @@ func Run(ctx context.Context, tempDir string) (Report, error) {
 	}
 
 	if recallCases > 0 {
+		rep.RecallAt1 = float64(recallAt1) / float64(recallCases)
 		rep.RecallAt5 = float64(recallHits) / float64(recallCases)
 		rep.MRR = mrrSum / float64(recallCases)
 	}
@@ -173,7 +180,14 @@ func Run(ctx context.Context, tempDir string) (Report, error) {
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 	if len(latencies) > 0 {
 		rep.P50Latency = latencies[len(latencies)/2]
-		rep.P95Latency = latencies[int(float64(len(latencies)-1)*0.95)]
+		p95Idx := int(float64(len(latencies))*0.95+0.9999) - 1
+		if p95Idx < 0 {
+			p95Idx = 0
+		}
+		if p95Idx >= len(latencies) {
+			p95Idx = len(latencies) - 1
+		}
+		rep.P95Latency = latencies[p95Idx]
 	}
 	return rep, nil
 }

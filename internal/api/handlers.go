@@ -190,6 +190,15 @@ func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	// Optional Tier-1 cosine near-duplicate guard (when --dedup-threshold > 0 and embedder is enabled).
+	if s.opts.DedupThreshold > 0 && req.SupersedesID == "" && s.opts.Worker != nil && s.opts.Worker.Enabled() {
+		if dupID, _, err := s.opts.Worker.FindNearDuplicate(r.Context(), req.Scope, req.Content, s.opts.DedupThreshold); err == nil && dupID != "" {
+			if existing, err := s.store.GetMemory(r.Context(), dupID); err == nil {
+				writeJSON(w, http.StatusOK, map[string]any{"memory": existing, "deduplicated": true, "near_duplicate": true})
+				return
+			}
+		}
+	}
 	mem, dedup, err := s.store.AddMemory(r.Context(), domain.Memory{
 		Scope:      req.Scope,
 		Type:       req.Type,
