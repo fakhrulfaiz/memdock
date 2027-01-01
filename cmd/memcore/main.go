@@ -188,11 +188,8 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	// Stateless mode avoids leaking idle Streamable HTTP sessions since memcore sends no server-initiated requests.
 	mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv }, &mcp.StreamableHTTPOptions{Stateless: true})
 
-	var embInfo *embedder.Info
 	vecBackend := "none"
 	if emb != nil && vs != nil {
-		info := emb.Info()
-		embInfo = &info
 		vecBackend = vs.BackendName()
 	}
 
@@ -200,7 +197,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 		APIKey:        *apiKey,
 		MCPHandler:    mcpHTTP,
 		Worker:        worker,
-		EmbedderInfo:  embInfo,
+		Embedder:      emb,
 		VectorBackend: vecBackend,
 	})
 

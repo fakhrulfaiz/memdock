@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/vector"
 )
 
 const maxJSONBodyBytes = 1 << 20 // 1 MiB
@@ -38,7 +40,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrVersionConflict):
+	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, vector.ErrDimensionMismatch):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBlockTooLarge), errors.Is(err, domain.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -88,10 +90,15 @@ func (s *server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	if vecBackend == "" {
 		vecBackend = "none"
 	}
+	var embInfo *embedder.Info
+	if s.opts.Embedder != nil {
+		info := s.opts.Embedder.Info()
+		embInfo = &info
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tier":           tier,
 		"vector_backend": vecBackend,
-		"embedder":       s.opts.EmbedderInfo,
+		"embedder":       embInfo,
 	})
 }
 

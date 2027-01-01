@@ -26,8 +26,9 @@ type Store struct {
 	collection string
 	client     *http.Client
 
-	mu  sync.RWMutex
-	dim int
+	mu      sync.RWMutex
+	dim     int
+	ensured bool
 }
 
 // New creates a Qdrant REST VectorStore adapter.
@@ -97,6 +98,13 @@ func (s *Store) EnsureModel(ctx context.Context, info embedder.Info) error {
 	if info.Dim <= 0 {
 		return nil
 	}
+	s.mu.RLock()
+	if s.ensured && s.dim == info.Dim {
+		s.mu.RUnlock()
+		return nil
+	}
+	s.mu.RUnlock()
+
 	var existing struct {
 		Result struct {
 			Config struct {
@@ -121,6 +129,7 @@ func (s *Store) EnsureModel(ctx context.Context, info embedder.Info) error {
 		}
 		s.mu.Lock()
 		s.dim = info.Dim
+		s.ensured = true
 		s.mu.Unlock()
 		return nil
 	}
@@ -134,12 +143,20 @@ func (s *Store) EnsureModel(ctx context.Context, info embedder.Info) error {
 	}
 	s.mu.Lock()
 	s.dim = info.Dim
+	s.ensured = true
 	s.mu.Unlock()
 	return nil
 }
 
 func (s *Store) Reset(ctx context.Context, info embedder.Info) error {
-	_, _ = s.doJSON(ctx, http.MethodDelete, "/collections/"+s.collection, nil, nil)
+	status, err := s.doJSON(ctx, http.MethodDelete, "/collections/"+s.collection, nil, nil)
+	if err != nil && status != http.StatusNotFound {
+		return fmt.Errorf("delete qdrant collection: %w", err)
+	}
+	s.mu.Lock()
+	s.ensured = false
+	s.dim = 0
+	s.mu.Unlock()
 	return s.EnsureModel(ctx, info)
 }
 

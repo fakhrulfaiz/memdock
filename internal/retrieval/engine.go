@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
@@ -69,19 +71,22 @@ func (e *Engine) Recall(ctx context.Context, q domain.RecallQuery) ([]domain.Rec
 	// 2. Semantic Vector signal (optional — active when Embedder + VectorStore are configured)
 	vectorScore := make(map[string]float64)
 	vectorRank := make(map[string]int)
-	if e.embedder != nil && e.vectors != nil && q.Query != "" {
+	if e.embedder != nil && e.vectors != nil && strings.TrimSpace(q.Query) != "" {
 		vecs, err := e.embedder.Embed(ctx, []string{q.Query})
 		if err != nil {
-			return nil, fmt.Errorf("embed recall query: %w", err)
-		}
-		if len(vecs) == 1 && len(vecs[0]) > 0 {
+			slog.Warn("vector recall embed failed, degrading to BM25+Graph", "err", err)
+		} else if len(vecs) == 1 && len(vecs[0]) > 0 {
 			vhits, err := e.vectors.Search(ctx, vecs[0], vector.Filter{Scope: q.Scope}, candidateLimit)
-			if err != nil {
-				return nil, fmt.Errorf("vector search: %w", err)
+			if errors.Is(err, vector.ErrDimensionMismatch) {
+				return nil, err
 			}
-			for _, vh := range vhits {
-				if vh.Score > 0 {
-					vectorScore[vh.ID] = vh.Score
+			if err != nil {
+				slog.Warn("vector recall search failed, degrading to BM25+Graph", "err", err)
+			} else {
+				for _, vh := range vhits {
+					if vh.Score > 0 {
+						vectorScore[vh.ID] = vh.Score
+					}
 				}
 			}
 		}

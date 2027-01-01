@@ -303,7 +303,7 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		Name:        "ingest_episode",
 		Description: "Ingest a raw episode/transcript into episodic memory (Tier-0 stores immediately; Tier-2 LLM extraction enriches asynchronously).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ingestIn) (*mcp.CallToolResult, ingestOut, error) {
-		mem, _, err := store.AddMemory(ctx, domain.Memory{
+		mem, dedup, err := store.AddMemory(ctx, domain.Memory{
 			Scope:      domain.Scope{Namespace: in.Namespace, User: in.User, Project: in.Project, Agent: in.Agent},
 			Type:       domain.MemoryEpisodic,
 			Content:    in.Transcript,
@@ -312,6 +312,9 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		}, "")
 		if err != nil {
 			return nil, ingestOut{}, err
+		}
+		if !dedup && worker != nil {
+			worker.EnqueueEmbed(mem)
 		}
 		return nil, ingestOut{MemoryID: mem.ID, Mode: "tier0_stored"}, nil
 	})

@@ -35,10 +35,11 @@ type entry struct {
 type Store struct {
 	db *sql.DB
 
-	mu      sync.RWMutex
-	dim     int
-	entries map[string]entry
-	graph   *hnsw.Graph[string]
+	mu         sync.RWMutex
+	dim        int
+	entries    map[string]entry
+	graph      *hnsw.Graph[string]
+	tombstones int
 }
 
 // New opens an embedded VectorStore on db and loads existing vectors into memory.
@@ -90,6 +91,9 @@ func (s *Store) load() error {
 		if s.dim == 0 {
 			s.dim = len(vec)
 		}
+		if len(vec) != s.dim {
+			continue // skip corrupted/mismatched BLOBs so HNSW never panics
+		}
 		s.entries[id] = entry{
 			vec: vec,
 			meta: vector.Metadata{
@@ -106,15 +110,27 @@ func (s *Store) load() error {
 	return nil
 }
 
+func isZeroVec(v []float32) bool {
+	for _, x := range v {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Store) rebuildHNSWLocked() {
 	g := hnsw.NewGraph[string]()
 	g.Distance = hnsw.CosineDistance
 	g.M = 16
-	g.EfSearch = 40
+	g.EfSearch = 64
 	for id, e := range s.entries {
-		g.Add(hnsw.MakeNode(id, e.vec))
+		if len(e.vec) == s.dim && !isZeroVec(e.vec) {
+			g.Add(hnsw.MakeNode(id, e.vec))
+		}
 	}
 	s.graph = g
+	s.tombstones = 0
 }
 
 // EnsureModel checks vector_meta and fails loudly with ErrDimensionMismatch if the configured
@@ -146,7 +162,7 @@ func (s *Store) EnsureModel(ctx context.Context, info embedder.Info) error {
 	if err != nil {
 		return fmt.Errorf("query vector_meta: %w", err)
 	}
-	if storedDim != info.Dim {
+	if storedDim != info.Dim || (info.Provider != "" && storedProv != info.Provider) || (info.Model != "" && storedModel != info.Model) {
 		return fmt.Errorf("%w: collection has %s/%s (%d-dim), configured %s/%s (%d-dim)",
 			vector.ErrDimensionMismatch, storedProv, storedModel, storedDim, info.Provider, info.Model, info.Dim)
 	}
@@ -227,11 +243,22 @@ func (s *Store) Upsert(ctx context.Context, id string, vec []float32, meta vecto
 
 	cp := make([]float32, len(vec))
 	copy(cp, vec)
+	_, existed := s.entries[id]
 	s.entries[id] = entry{vec: cp, meta: meta}
 
+	// Avoid coder/hnsw@v0.6.1 Delete() (can leave zombie nodes or empty top layers);
+	// mark tombstones on update/delete and rebuild cleanly when tombstones accumulate.
 	if s.graph != nil {
-		s.graph.Delete(id)
-		s.graph.Add(hnsw.MakeNode(id, cp))
+		if existed || isZeroVec(cp) {
+			s.tombstones++
+			if s.tombstones >= 256 || s.tombstones*10 >= len(s.entries) {
+				s.rebuildHNSWLocked()
+			} else if !isZeroVec(cp) {
+				s.graph.Add(hnsw.MakeNode(id, cp))
+			}
+		} else {
+			s.graph.Add(hnsw.MakeNode(id, cp))
+		}
 	} else if len(s.entries) >= hnswThreshold {
 		s.rebuildHNSWLocked()
 	}
@@ -245,9 +272,17 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM memory_embeddings WHERE memory_id = ?`, id); err != nil {
 		return fmt.Errorf("delete memory_embedding: %w", err)
 	}
-	delete(s.entries, id)
-	if s.graph != nil {
-		s.graph.Delete(id)
+	if _, existed := s.entries[id]; existed {
+		delete(s.entries, id)
+		if s.graph != nil {
+			s.tombstones++
+			if len(s.entries) < hnswThreshold {
+				s.graph = nil
+				s.tombstones = 0
+			} else if s.tombstones >= 256 || s.tombstones*10 >= len(s.entries) {
+				s.rebuildHNSWLocked()
+			}
+		}
 	}
 	return nil
 }

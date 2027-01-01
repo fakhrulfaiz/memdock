@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
@@ -31,9 +32,11 @@ type Worker struct {
 	embedder embedder.Embedder
 	vectors  vector.Store
 
-	ch     chan job
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	mu      sync.Mutex
+	started bool
+	stopped bool
+	ch      chan job
+	wg      sync.WaitGroup
 }
 
 // NewWorker creates an async embedding worker. Call Start(ctx) to spawn its goroutine and Stop() to drain cleanly.
@@ -52,41 +55,54 @@ func (w *Worker) Enabled() bool {
 }
 
 // Start launches the background goroutine loop. Safe to call even when disabled (no-op).
-func (w *Worker) Start(parent context.Context) {
+func (w *Worker) Start(_ context.Context) {
 	if !w.Enabled() {
 		return
 	}
-	ctx, cancel := context.WithCancel(parent)
-	w.cancel = cancel
+	w.mu.Lock()
+	if w.started || w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.started = true
+	w.mu.Unlock()
+
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case j, ok := <-w.ch:
-				if !ok {
-					return
-				}
-				w.handle(ctx, j)
-			}
+		for j := range w.ch {
+			jobCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			w.handle(jobCtx, j)
+			cancel()
 		}
 	}()
 }
 
-// Stop stops accepting new jobs and waits for in-flight work to finish.
+// Stop stops accepting new jobs and drains already-queued work cleanly before returning.
 func (w *Worker) Stop() {
-	if w == nil || w.cancel == nil {
+	if w == nil {
 		return
 	}
-	w.cancel()
+	w.mu.Lock()
+	if !w.started || w.stopped {
+		w.stopped = true
+		w.mu.Unlock()
+		return
+	}
+	w.stopped = true
+	close(w.ch)
+	w.mu.Unlock()
 	w.wg.Wait()
 }
 
 // EnqueueEmbed schedules a memory for async embedding without blocking the caller.
 func (w *Worker) EnqueueEmbed(m domain.Memory) {
 	if !w.Enabled() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
 		return
 	}
 	select {
@@ -99,6 +115,11 @@ func (w *Worker) EnqueueEmbed(m domain.Memory) {
 // EnqueueDelete schedules removal of a forgotten memory's vector.
 func (w *Worker) EnqueueDelete(id string) {
 	if !w.Enabled() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
 		return
 	}
 	select {
@@ -141,6 +162,10 @@ func (w *Worker) ReindexAll(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if len(mems) == 0 {
+		info := w.embedder.Info()
+		if err := w.vectors.Reset(ctx, info); err != nil {
+			return 0, fmt.Errorf("reset empty vector store: %w", err)
+		}
 		return 0, nil
 	}
 

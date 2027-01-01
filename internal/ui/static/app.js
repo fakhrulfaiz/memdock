@@ -29,6 +29,7 @@
   $("theme-btn").addEventListener("click", () => {
     currentTheme = themes[(themes.indexOf(currentTheme) + 1) % themes.length];
     applyTheme(currentTheme);
+    if (activeTab === "graph") loadGraph().catch(() => {});
   });
 
   async function api(path, opts = {}) {

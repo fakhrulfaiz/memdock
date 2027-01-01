@@ -22,8 +22,8 @@ type Options struct {
 	MCPHandler http.Handler
 	// Worker, when non-nil, asynchronously embeds new memories and deletes forgotten vectors.
 	Worker *pipeline.Worker
-	// EmbedderInfo and VectorBackend are surfaced at GET /v1/status for the Inspector UI.
-	EmbedderInfo  *embedder.Info
+	// Embedder and VectorBackend are surfaced dynamically at GET /v1/status for the Inspector UI.
+	Embedder      embedder.Embedder
 	VectorBackend string
 }
 
