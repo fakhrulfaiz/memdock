@@ -57,6 +57,7 @@
       <header class="workspace-head">
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="memories" role="tab">Memories &amp; Blocks</button>
+          <button class="tab" data-tab="playground" role="tab">Playground</button>
           <button class="tab" data-tab="graph" role="tab">Graph</button>
           <button class="tab" data-tab="kb" role="tab">Knowledge Base</button>
           <button class="tab" data-tab="debugger" role="tab">Debugger</button>
@@ -110,7 +111,50 @@
           </div>
         </section>
 
-        <!-- TAB 2: Bi-Temporal Graph Explorer -->
+        <!-- TAB 2: Live Memory Playground -->
+        <section id="tab-playground" class="panel">
+          <div class="section-card" style="margin-bottom:14px">
+            <div class="row compact">
+              <select id="pg-provider" class="field" style="max-width:170px">
+                <option value="openai">OpenAI-compatible</option>
+                <option value="ollama">Ollama (local)</option>
+                <option value="server">Server --llm</option>
+              </select>
+              <input id="pg-url" class="field" placeholder="Base URL (e.g. https://api.openai.com/v1 or http://127.0.0.1:11434)">
+              <input id="pg-model" class="field" placeholder="Model (e.g. gpt-4o-mini, deepseek-chat, llama3.2)">
+              <input id="pg-key" class="field" type="password" placeholder="API key (kept in browser session only)">
+              <button id="pg-clear-btn" class="btn secondary" type="button">New Chat</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="section-card chat-card">
+              <div class="section-head">
+                <h2>Memory Chat</h2>
+                <span class="muted">Tests live Working Blocks + recall + remember + graph_link</span>
+              </div>
+              <div id="pg-messages" class="chat-messages">
+                <div class="muted">Send a message — e.g. "Where does Alice live?" or "Remember that I prefer dark mode and Go."</div>
+              </div>
+              <form id="pg-form" class="row compact" style="margin-top:10px">
+                <input id="pg-input" class="field" placeholder="Message the memory-enabled agent..." required>
+                <button id="pg-send-btn" type="submit" class="btn primary">Send</button>
+              </form>
+            </div>
+
+            <div class="section-card">
+              <div class="section-head">
+                <h2>Live Memory Activity</h2>
+                <span class="muted">Blocks injected &amp; tool calls</span>
+              </div>
+              <div id="pg-trace" class="list">
+                <div class="muted">Tool calls (`recall`, `remember`, `block_set`, `graph_link`, `kb_search`) appear here as the agent runs.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Bi-Temporal Graph Explorer -->
         <section id="tab-graph" class="panel">
           <div class="section-card">
             <div class="section-head">

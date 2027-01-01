@@ -450,6 +450,89 @@
     }
   });
 
+  // Playground state
+  let pgHistory = [];
+
+  function renderPGMessages() {
+    const box = $("pg-messages");
+    if (!pgHistory.length) {
+      box.innerHTML = `<div class="muted">Send a message — e.g. "Where does Alice live?" or "Remember that I prefer dark mode and Go."</div>`;
+      return;
+    }
+    box.innerHTML = pgHistory.map((m) => `<div class="bubble ${esc(m.role)}">${esc(m.content)}</div>`).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function renderPGTrace(res) {
+    const blocks = res.blocks_injected || [];
+    const trace = res.trace || [];
+    let html = "";
+    if (blocks.length) {
+      html += `<div class="item"><div class="item-meta"><span class="pill">Working Blocks Injected (${blocks.length})</span></div><div class="item-body" style="margin-top:4px">${blocks.map((b) => `<strong>${esc(b.label)}</strong>: ${esc(b.content)}`).join("<br>")}</div></div>`;
+    }
+    if (trace.length) {
+      html += trace.map((ev) => `
+        <div class="item">
+          <div class="item-head">
+            <div class="item-meta">
+              <span class="pill">${esc(ev.tool)}</span>
+              <span>${ev.duration_ms}ms</span>
+              ${ev.error ? `<span class="pill" style="color:var(--destructive)">error</span>` : ""}
+            </div>
+          </div>
+          <pre class="trace-pre">${esc(ev.arguments)}</pre>
+          <pre class="trace-pre">${esc(ev.error || ev.result)}</pre>
+        </div>`).join("");
+    } else {
+      html += `<div class="muted">No memory tool calls triggered on this turn.</div>`;
+    }
+    $("pg-trace").innerHTML = html;
+  }
+
+  $("pg-clear-btn").addEventListener("click", () => {
+    pgHistory = [];
+    renderPGMessages();
+    $("pg-trace").innerHTML = `<div class="muted">Chat cleared. Memories &amp; Working Blocks remain persisted!</div>`;
+  });
+
+  $("pg-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = $("pg-input").value.trim();
+    if (!text) return;
+    pgHistory.push({ role: "user", content: text });
+    $("pg-input").value = "";
+    renderPGMessages();
+    const btn = $("pg-send-btn");
+    btn.disabled = true;
+    btn.textContent = "Thinking...";
+    try {
+      const res = await api("/v1/playground/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          namespace: ns(),
+          messages: pgHistory,
+          provider: $("pg-provider").value,
+          base_url: $("pg-url").value.trim(),
+          model: $("pg-model").value.trim(),
+          api_key: $("pg-key").value.trim(),
+        }),
+      });
+      pgHistory.push({ role: "assistant", content: res.reply || "(empty reply)" });
+      renderPGMessages();
+      renderPGTrace(res);
+      loadMemories();
+      loadBlocks();
+      loadAudit();
+    } catch (err) {
+      pgHistory.pop();
+      renderPGMessages();
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Send";
+    }
+  });
+
   async function refreshActive() {
     try {
       await Promise.all([loadStatus(), loadMemories(), loadBlocks(), loadAudit()]);

@@ -396,3 +396,47 @@ textarea.field { resize: vertical; }
 }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.error { background: var(--bad-wash); color: var(--destructive); border-color: var(--destructive); }
+
+.chat-card { display: flex; flex-direction: column; min-height: 460px; }
+.chat-messages {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 6px 2px;
+}
+.bubble {
+  padding: 10px 13px;
+  border-radius: var(--radius);
+  max-width: 88%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13.5px;
+}
+.bubble.user {
+  align-self: flex-end;
+  background: var(--strong);
+  color: #fff;
+  box-shadow: var(--raise-shadow);
+}
+.bubble.assistant {
+  align-self: flex-start;
+  background: var(--tile);
+  border: 1px solid var(--border);
+  box-shadow: var(--node-shadow);
+}
+.trace-pre {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  background: var(--board);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
