@@ -9,6 +9,7 @@ import (
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/llm"
 	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
 	"github.com/fakhrulfaiz/agent-memory/internal/ui"
@@ -20,10 +21,11 @@ type Options struct {
 	APIKey string
 	// MCPHandler, when non-nil, is mounted at /mcp (Streamable HTTP MCP).
 	MCPHandler http.Handler
-	// Worker, when non-nil, asynchronously embeds new memories and deletes forgotten vectors.
+	// Worker, when non-nil, asynchronously embeds new memories, deletes forgotten vectors, and runs Tier-2 extraction.
 	Worker *pipeline.Worker
-	// Embedder and VectorBackend are surfaced dynamically at GET /v1/status for the Inspector UI.
+	// Embedder, LLM, and VectorBackend are surfaced dynamically at GET /v1/status for the Inspector UI.
 	Embedder      embedder.Embedder
+	LLM           llm.Client
 	VectorBackend string
 }
 
@@ -99,6 +101,8 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("DELETE /v1/memories/{id}", s.handleForgetMemory)
 
 	apiMux.HandleFunc("POST /v1/recall", s.handleRecall)
+	apiMux.HandleFunc("POST /v1/episodes", s.handleIngestEpisode)
+	apiMux.HandleFunc("POST /v1/reflect", s.handleReflect)
 
 	apiMux.HandleFunc("GET /v1/blocks", s.handleListBlocks)
 	apiMux.HandleFunc("GET /v1/blocks/{label}", s.handleGetBlock)

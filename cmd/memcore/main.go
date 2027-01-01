@@ -21,6 +21,7 @@ import (
 	"github.com/fakhrulfaiz/agent-memory/internal/api"
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/llm"
 	mcpserver "github.com/fakhrulfaiz/agent-memory/internal/mcp"
 	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
@@ -39,6 +40,10 @@ type vectorFlags struct {
 	qdrantURL  string
 	qdrantKey  string
 	qdrantCol  string
+	llmProv    string
+	llmURL     string
+	llmModel   string
+	llmKey     string
 }
 
 func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
@@ -51,7 +56,24 @@ func bindVectorFlags(fs *flag.FlagSet) *vectorFlags {
 	fs.StringVar(&vf.qdrantURL, "qdrant-url", envOr("MEMCORE_QDRANT_URL", "http://127.0.0.1:6333"), "Qdrant REST URL")
 	fs.StringVar(&vf.qdrantKey, "qdrant-key", os.Getenv("MEMCORE_QDRANT_API_KEY"), "Qdrant API key")
 	fs.StringVar(&vf.qdrantCol, "qdrant-collection", envOr("MEMCORE_QDRANT_COLLECTION", "memcore_memories"), "Qdrant collection name")
+	fs.StringVar(&vf.llmProv, "llm", envOr("MEMCORE_LLM", "none"), "Optional Tier-2 LLM: none | openai | ollama")
+	fs.StringVar(&vf.llmURL, "llm-url", os.Getenv("MEMCORE_LLM_URL"), "LLM base URL")
+	fs.StringVar(&vf.llmModel, "llm-model", os.Getenv("MEMCORE_LLM_MODEL"), "LLM model name")
+	fs.StringVar(&vf.llmKey, "llm-key", os.Getenv("MEMCORE_LLM_API_KEY"), "LLM API key")
 	return vf
+}
+
+func buildLLMClient(vf *vectorFlags) (llm.Client, error) {
+	switch strings.ToLower(strings.TrimSpace(vf.llmProv)) {
+	case "", "none":
+		return nil, nil
+	case "openai":
+		return llm.NewOpenAI(vf.llmURL, vf.llmKey, vf.llmModel), nil
+	case "ollama":
+		return llm.NewOllama(vf.llmURL, vf.llmModel), nil
+	default:
+		return nil, fmt.Errorf("unknown llm provider %q (use none, openai, or ollama)", vf.llmProv)
+	}
 }
 
 func envOr(key, fallback string) string {
@@ -132,6 +154,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runGraph(ctx, rest, stdout)
 	case "reindex":
 		return runReindex(ctx, rest, stdout)
+	case "reflect":
+		return runReflect(ctx, rest, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -152,7 +176,8 @@ Commands:
   forget   Soft-expire a memory by ID
   block    Manage pinned Working Blocks (get | set | list)
   graph    Manage bi-temporal knowledge graph (link | query)
-  reindex  Re-embed all active memories into the configured vector store`)
+  reindex  Re-embed all active memories into the configured vector store
+  reflect  Synthesize durable insights from recent memories (requires --llm)`)
 }
 
 func runServe(ctx context.Context, args []string, stdout io.Writer) error {
@@ -178,9 +203,13 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 	if vs != nil {
 		defer vs.Close()
 	}
+	llmClient, err := buildLLMClient(vf)
+	if err != nil {
+		return err
+	}
 
 	eng := retrieval.NewEngine(db).WithVector(emb, vs)
-	worker := pipeline.NewWorker(db, emb, vs)
+	worker := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
 	worker.Start(ctx)
 	defer worker.Stop()
 
@@ -198,6 +227,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer) error {
 		MCPHandler:    mcpHTTP,
 		Worker:        worker,
 		Embedder:      emb,
+		LLM:           llmClient,
 		VectorBackend: vecBackend,
 	})
 
@@ -247,13 +277,58 @@ func runMCP(ctx context.Context, args []string) error {
 	if vs != nil {
 		defer vs.Close()
 	}
+	llmClient, err := buildLLMClient(vf)
+	if err != nil {
+		return err
+	}
 	eng := retrieval.NewEngine(db).WithVector(emb, vs)
-	worker := pipeline.NewWorker(db, emb, vs)
+	worker := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
 	worker.Start(ctx)
 	defer worker.Stop()
 
 	srv := mcpserver.NewServerWithWorker(db, eng, worker)
 	return srv.Run(ctx, &mcp.StdioTransport{})
+}
+
+func runReflect(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("reflect", flag.ContinueOnError)
+	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+	ns := fs.String("namespace", "default", "Namespace")
+	limit := fs.Int("limit", 30, "Recent memories to reflect on")
+	vf := bindVectorFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	db, err := sqlite.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	llmClient, err := buildLLMClient(vf)
+	if err != nil {
+		return err
+	}
+	if llmClient == nil {
+		return errors.New("reflect requires --llm (openai or ollama)")
+	}
+	emb, vs, err := buildVectorStack(db, vf)
+	if err != nil {
+		return err
+	}
+	if vs != nil {
+		defer vs.Close()
+	}
+	w := pipeline.NewWorker(db, emb, vs).WithLLM(llmClient)
+	insights, err := w.Reflect(ctx, domain.Scope{Namespace: *ns}, *limit)
+	if err != nil {
+		return err
+	}
+	for _, ins := range insights {
+		fmt.Fprintf(stdout, "[%s] (%s) %s\n", ins.ID, ins.Type, ins.Content)
+	}
+	return nil
 }
 
 func runReindex(ctx context.Context, args []string, stdout io.Writer) error {

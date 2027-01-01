@@ -10,6 +10,7 @@ import (
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/llm"
 	"github.com/fakhrulfaiz/agent-memory/internal/vector"
 )
 
@@ -18,6 +19,7 @@ type jobKind int
 const (
 	jobEmbed jobKind = iota + 1
 	jobDelete
+	jobExtract
 )
 
 type job struct {
@@ -26,11 +28,13 @@ type job struct {
 	id     string
 }
 
-// Worker asynchronously embeds newly added memories and removes vectors for forgotten memories.
+// Worker asynchronously embeds newly added memories, removes vectors for forgotten memories,
+// and (when an LLM client is attached) extracts facts/entities/contradictions from episodes.
 type Worker struct {
 	store    domain.Store
 	embedder embedder.Embedder
 	vectors  vector.Store
+	llm      llm.Client
 
 	mu      sync.Mutex
 	started bool
@@ -39,7 +43,7 @@ type Worker struct {
 	wg      sync.WaitGroup
 }
 
-// NewWorker creates an async embedding worker. Call Start(ctx) to spawn its goroutine and Stop() to drain cleanly.
+// NewWorker creates an async embedding/extraction worker. Call Start(ctx) to spawn its goroutine and Stop() to drain cleanly.
 func NewWorker(store domain.Store, emb embedder.Embedder, vs vector.Store) *Worker {
 	return &Worker{
 		store:    store,
@@ -49,14 +53,25 @@ func NewWorker(store domain.Store, emb embedder.Embedder, vs vector.Store) *Work
 	}
 }
 
-// Enabled reports whether both an Embedder and VectorStore are configured.
+// WithLLM attaches an optional LLM client to unlock Tier-2 extraction, contradiction superseding, and reflection.
+func (w *Worker) WithLLM(c llm.Client) *Worker {
+	w.llm = c
+	return w
+}
+
+// Enabled reports whether vector embedding is active.
 func (w *Worker) Enabled() bool {
 	return w != nil && w.embedder != nil && w.vectors != nil
 }
 
+// LLMEnabled reports whether Tier-2 LLM extraction and reflection are active.
+func (w *Worker) LLMEnabled() bool {
+	return w != nil && w.llm != nil
+}
+
 // Start launches the background goroutine loop. Safe to call even when disabled (no-op).
 func (w *Worker) Start(_ context.Context) {
-	if !w.Enabled() {
+	if !w.Enabled() && !w.LLMEnabled() {
 		return
 	}
 	w.mu.Lock()
@@ -129,6 +144,23 @@ func (w *Worker) EnqueueDelete(id string) {
 	}
 }
 
+// EnqueueExtract schedules an episode for async Tier-2 LLM fact/entity extraction and contradiction resolution.
+func (w *Worker) EnqueueExtract(episode domain.Memory) {
+	if !w.LLMEnabled() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	select {
+	case w.ch <- job{kind: jobExtract, memory: episode}:
+	default:
+		slog.Warn("worker queue full, dropping async extract job", "memory_id", episode.ID)
+	}
+}
+
 func (w *Worker) handle(ctx context.Context, j job) {
 	switch j.kind {
 	case jobEmbed:
@@ -147,6 +179,10 @@ func (w *Worker) handle(ctx context.Context, j job) {
 	case jobDelete:
 		if err := w.vectors.Delete(ctx, j.id); err != nil {
 			slog.Warn("vector delete failed", "memory_id", j.id, "err", err)
+		}
+	case jobExtract:
+		if _, err := w.ExtractEpisode(ctx, j.memory); err != nil {
+			slog.Warn("async llm extract failed", "memory_id", j.memory.ID, "err", err)
 		}
 	}
 }

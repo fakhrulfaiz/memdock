@@ -313,10 +313,15 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 		if err != nil {
 			return nil, ingestOut{}, err
 		}
+		mode := "tier0_stored"
 		if !dedup && worker != nil {
 			worker.EnqueueEmbed(mem)
+			if worker.LLMEnabled() {
+				worker.EnqueueExtract(mem)
+				mode = "tier2_queued"
+			}
 		}
-		return nil, ingestOut{MemoryID: mem.ID, Mode: "tier0_stored"}, nil
+		return nil, ingestOut{MemoryID: mem.ID, Mode: mode}, nil
 	})
 
 	return srv

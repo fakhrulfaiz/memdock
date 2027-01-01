@@ -54,6 +54,9 @@ func (s *server) handleMem0Add(w http.ResponseWriter, r *http.Request) {
 			event = "NONE"
 		} else if s.opts.Worker != nil {
 			s.opts.Worker.EnqueueEmbed(mem)
+			if s.opts.Worker.LLMEnabled() {
+				s.opts.Worker.EnqueueExtract(mem)
+			}
 		}
 		results = append(results, map[string]any{
 			"id":     mem.ID,

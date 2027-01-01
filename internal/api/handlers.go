@@ -12,6 +12,7 @@ import (
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/llm"
 	"github.com/fakhrulfaiz/agent-memory/internal/vector"
 )
 
@@ -83,7 +84,9 @@ type addMemoryReq struct {
 
 func (s *server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	tier := "tier0"
-	if s.opts.Worker != nil && s.opts.Worker.Enabled() {
+	if s.opts.Worker != nil && s.opts.Worker.LLMEnabled() {
+		tier = "tier2_llm"
+	} else if s.opts.Worker != nil && s.opts.Worker.Enabled() {
 		tier = "tier1_vector"
 	}
 	vecBackend := s.opts.VectorBackend
@@ -95,11 +98,77 @@ func (s *server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		info := s.opts.Embedder.Info()
 		embInfo = &info
 	}
+	var llmInfo *llm.Info
+	if s.opts.LLM != nil {
+		info := s.opts.LLM.Info()
+		llmInfo = &info
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tier":           tier,
 		"vector_backend": vecBackend,
 		"embedder":       embInfo,
+		"llm":            llmInfo,
 	})
+}
+
+type ingestEpisodeReq struct {
+	Transcript string       `json:"transcript"`
+	Scope      domain.Scope `json:"scope"`
+	SourceRef  string       `json:"source_ref"`
+}
+
+func (s *server) handleIngestEpisode(w http.ResponseWriter, r *http.Request) {
+	var req ingestEpisodeReq
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	mem, dedup, err := s.store.AddMemory(r.Context(), domain.Memory{
+		Scope:      req.Scope,
+		Type:       domain.MemoryEpisodic,
+		Content:    req.Transcript,
+		SourceType: "transcript",
+		SourceRef:  req.SourceRef,
+	}, "")
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	mode := "tier0_stored"
+	if !dedup && s.opts.Worker != nil {
+		s.opts.Worker.EnqueueEmbed(mem)
+		if s.opts.Worker.LLMEnabled() {
+			s.opts.Worker.EnqueueExtract(mem)
+			mode = "tier2_queued"
+		}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"memory": mem, "mode": mode})
+}
+
+type reflectReq struct {
+	Scope domain.Scope `json:"scope"`
+	Limit int          `json:"limit"`
+}
+
+func (s *server) handleReflect(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Worker == nil || !s.opts.Worker.LLMEnabled() {
+		writeError(w, http.StatusNotImplemented, "reflection requires an LLM (--llm openai|ollama)")
+		return
+	}
+	var req reflectReq
+	if err := decodeJSON(w, r, &req, true); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.Scope.Namespace == "" {
+		req.Scope = scopeFromQuery(r)
+	}
+	insights, err := s.opts.Worker.Reflect(r.Context(), req.Scope, req.Limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"insights": insights})
 }
 
 func (s *server) handleAddMemory(w http.ResponseWriter, r *http.Request) {
