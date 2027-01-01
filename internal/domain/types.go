@@ -175,3 +175,35 @@ type RecallResult struct {
 	Memory Memory         `json:"memory"`
 	Score  ScoreBreakdown `json:"score"`
 }
+
+// KBDocument represents a file indexed into the Knowledge Base (strictly separated from Memory).
+type KBDocument struct {
+	ID          string    `json:"id"`
+	Namespace   string    `json:"namespace"`
+	SourcePath  string    `json:"source_path"`
+	ContentHash string    `json:"content_hash"`
+	MimeType    string    `json:"mime_type"`
+	ChunkCount  int       `json:"chunk_count"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// KBChunk is a heading-aware text chunk belonging to a KBDocument.
+type KBChunk struct {
+	ChunkID    int64  `json:"chunk_id"`
+	DocID      string `json:"doc_id"`
+	Namespace  string `json:"namespace"`
+	ChunkIndex int    `json:"chunk_index"`
+	Heading    string `json:"heading"`
+	Text       string `json:"text"`
+	TokenCount int    `json:"token_count"`
+}
+
+// KBSearchHit is a ranked Knowledge Base search result.
+type KBSearchHit struct {
+	ChunkID    int64   `json:"chunk_id"`
+	DocID      string  `json:"doc_id"`
+	SourcePath string  `json:"source_path"`
+	Heading    string  `json:"heading"`
+	Text       string  `json:"text"`
+	Score      float64 `json:"score"`
+}

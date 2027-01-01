@@ -19,8 +19,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/api"
+	"github.com/fakhrulfaiz/agent-memory/internal/bench"
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
 	"github.com/fakhrulfaiz/agent-memory/internal/embedder"
+	"github.com/fakhrulfaiz/agent-memory/internal/kb"
 	"github.com/fakhrulfaiz/agent-memory/internal/llm"
 	mcpserver "github.com/fakhrulfaiz/agent-memory/internal/mcp"
 	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
@@ -156,6 +158,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runReindex(ctx, rest, stdout)
 	case "reflect":
 		return runReflect(ctx, rest, stdout)
+	case "kb":
+		return runKB(ctx, rest, stdout)
+	case "bench":
+		return runBench(ctx, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -177,7 +183,9 @@ Commands:
   block    Manage pinned Working Blocks (get | set | list)
   graph    Manage bi-temporal knowledge graph (link | query)
   reindex  Re-embed all active memories into the configured vector store
-  reflect  Synthesize durable insights from recent memories (requires --llm)`)
+  reflect  Synthesize durable insights from recent memories (requires --llm)
+  kb       Index, watch, list, or search local Knowledge Base folders (index | watch | list | search)
+  bench    Run the built-in LoCoMo / LongMemEval-style memory benchmark suite`)
 }
 
 func runServe(ctx context.Context, args []string, stdout io.Writer) error {
@@ -581,4 +589,91 @@ func runGraph(ctx context.Context, args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown graph subcommand %q", sub)
 	}
+}
+
+func runKB(ctx context.Context, args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("kb requires subcommand: index | watch | list | search")
+	}
+	sub, rest := args[0], args[1:]
+	fs := flag.NewFlagSet("kb "+sub, flag.ContinueOnError)
+	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+	ns := fs.String("namespace", "default", "Namespace")
+	limit := fs.Int("limit", 10, "Maximum results")
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+
+	db, err := sqlite.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	idx := kb.NewIndexer(db)
+
+	switch sub {
+	case "index":
+		if fs.NArg() != 1 {
+			return errors.New("kb index requires <path>")
+		}
+		st, err := idx.IndexPath(ctx, *ns, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "indexed=%d unchanged=%d skipped=%d chunks=%d\n", st.Indexed, st.Unchanged, st.Skipped, st.Chunks)
+		return nil
+	case "watch":
+		if fs.NArg() != 1 {
+			return errors.New("kb watch requires <path>")
+		}
+		fmt.Fprintf(stdout, "watching %s (namespace=%s)...\n", fs.Arg(0), *ns)
+		return idx.Watch(ctx, *ns, fs.Arg(0))
+	case "list":
+		docs, err := db.ListKBDocuments(ctx, *ns, *limit)
+		if err != nil {
+			return err
+		}
+		for _, d := range docs {
+			fmt.Fprintf(stdout, "[%s] %s (%d chunks)\n", d.ID, d.SourcePath, d.ChunkCount)
+		}
+		return nil
+	case "search":
+		q := strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if q == "" {
+			return errors.New("kb search requires a query")
+		}
+		hits, err := idx.Search(ctx, *ns, q, *limit)
+		if err != nil {
+			return err
+		}
+		for i, h := range hits {
+			fmt.Fprintf(stdout, "%d. %s [%s] (%.3f)\n   %s\n", i+1, h.SourcePath, h.Heading, h.Score, strings.ReplaceAll(h.Text, "\n", " "))
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown kb subcommand %q", sub)
+	}
+}
+
+func runBench(ctx context.Context, stdout io.Writer) error {
+	dir, err := os.MkdirTemp("", "memcore-bench-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+
+	rep, err := bench.Run(ctx, dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "memcore benchmark: %d/%d passed | Recall@5=%.0f%% | MRR=%.2f | Abstention=%.0f%% | p50=%s p95=%s\n",
+		rep.Passed, rep.Total, rep.RecallAt5*100, rep.MRR, rep.Abstention*100, rep.P50Latency, rep.P95Latency)
+	for _, c := range rep.Cases {
+		mark := "PASS"
+		if !c.Passed {
+			mark = "FAIL"
+		}
+		fmt.Fprintf(stdout, "  [%s] %-22s rank=%d (%s) query=%q\n", mark, c.Category, c.Rank, c.Latency, c.Query)
+	}
+	return nil
 }

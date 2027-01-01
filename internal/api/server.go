@@ -116,6 +116,12 @@ func NewHandler(store domain.Store, engine *retrieval.Engine, opts Options) http
 	apiMux.HandleFunc("GET /v1/events", s.handleListEvents)
 	apiMux.HandleFunc("GET /v1/events/stream", s.handleEventsSSE)
 
+	// Knowledge Base (strictly separated from Memory)
+	apiMux.HandleFunc("GET /v1/kb/documents", s.handleListKBDocs)
+	apiMux.HandleFunc("POST /v1/kb/index", s.handleIndexKB)
+	apiMux.HandleFunc("POST /v1/kb/search", s.handleSearchKB)
+	apiMux.HandleFunc("DELETE /v1/kb/documents/{id}", s.handleDeleteKBDoc)
+
 	// Thin Mem0-compatible shim
 	apiMux.HandleFunc("POST /v1/mem0/memories", s.handleMem0Add)
 	apiMux.HandleFunc("POST /v1/mem0/memories/search", s.handleMem0Search)

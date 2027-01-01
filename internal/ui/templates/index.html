@@ -58,6 +58,7 @@
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="memories" role="tab">Memories &amp; Blocks</button>
           <button class="tab" data-tab="graph" role="tab">Graph</button>
+          <button class="tab" data-tab="kb" role="tab">Knowledge Base</button>
           <button class="tab" data-tab="debugger" role="tab">Debugger</button>
           <button class="tab" data-tab="audit" role="tab">Audit</button>
         </nav>
@@ -135,7 +136,36 @@
           </div>
         </section>
 
-        <!-- TAB 3: Retrieval Score Debugger -->
+        <!-- TAB 3: Knowledge Base (Strictly Separated from Memory) -->
+        <section id="tab-kb" class="panel">
+          <div class="grid-2">
+            <div class="section-card">
+              <div class="section-head">
+                <h2>Indexed Documents</h2>
+                <span class="muted">Strictly separated from agent memories</span>
+              </div>
+              <form id="kb-index-form" class="row">
+                <input id="kb-path" class="field" placeholder="Local folder or file path (e.g. /home/mffaiz/code/agent-memory/docs)" required>
+                <button type="submit" class="btn primary">Index Path</button>
+              </form>
+              <div id="kb-doc-list" class="list"></div>
+            </div>
+
+            <div class="section-card">
+              <div class="section-head">
+                <h2>Search Knowledge Base</h2>
+                <span class="muted">Heading-aware FTS5 BM25</span>
+              </div>
+              <form id="kb-search-form" class="row">
+                <input id="kb-query" class="field" placeholder="Search indexed docs &amp; code..." required>
+                <button type="submit" class="btn primary">Search</button>
+              </form>
+              <div id="kb-hits" class="list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Retrieval Score Debugger -->
         <section id="tab-debugger" class="panel">
           <div class="section-card">
             <div class="section-head">

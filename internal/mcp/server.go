@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fakhrulfaiz/agent-memory/internal/domain"
+	"github.com/fakhrulfaiz/agent-memory/internal/kb"
 	"github.com/fakhrulfaiz/agent-memory/internal/pipeline"
 	"github.com/fakhrulfaiz/agent-memory/internal/retrieval"
 )
@@ -322,6 +323,26 @@ func NewServerWithWorker(store domain.Store, engine *retrieval.Engine, worker *p
 			}
 		}
 		return nil, ingestOut{MemoryID: mem.ID, Mode: mode}, nil
+	})
+
+	// 9. kb_search (strictly separated Knowledge Base search)
+	type kbSearchIn struct {
+		Query     string `json:"query" jsonschema:"Search query for indexed local documents and code"`
+		Namespace string `json:"namespace,omitempty" jsonschema:"Namespace (default: default)"`
+		Limit     int    `json:"limit,omitempty" jsonschema:"Maximum hits (default: 10)"`
+	}
+	type kbSearchOut struct {
+		Hits []domain.KBSearchHit `json:"hits"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "kb_search",
+		Description: "Search indexed local Knowledge Base documents/code (strictly separated from agent memories).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kbSearchIn) (*mcp.CallToolResult, kbSearchOut, error) {
+		hits, err := kb.NewIndexer(store).Search(ctx, in.Namespace, in.Query, in.Limit)
+		if err != nil {
+			return nil, kbSearchOut{}, err
+		}
+		return nil, kbSearchOut{Hits: hits}, nil
 	})
 
 	return srv

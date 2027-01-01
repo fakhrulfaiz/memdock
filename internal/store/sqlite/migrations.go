@@ -145,6 +145,44 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 CREATE INDEX IF NOT EXISTS idx_memory_embeddings_ns ON memory_embeddings(namespace);
 `,
 	},
+	{
+		version: 3,
+		name:    "knowledge_base_documents_and_chunks",
+		sql: `
+CREATE TABLE IF NOT EXISTS kb_documents (
+	id           TEXT PRIMARY KEY,
+	namespace    TEXT NOT NULL,
+	source_path  TEXT NOT NULL,
+	content_hash TEXT NOT NULL,
+	mime_type    TEXT NOT NULL DEFAULT 'text/plain',
+	chunk_count  INTEGER NOT NULL DEFAULT 0,
+	updated_at   TEXT NOT NULL,
+	UNIQUE(namespace, source_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_documents_ns ON kb_documents(namespace);
+
+CREATE TABLE IF NOT EXISTS kb_chunks (
+	chunk_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+	doc_id      TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
+	namespace   TEXT NOT NULL,
+	chunk_index INTEGER NOT NULL,
+	heading     TEXT NOT NULL DEFAULT '',
+	text        TEXT NOT NULL,
+	token_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_chunks_doc ON kb_chunks(doc_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks_fts USING fts5(
+	chunk_id UNINDEXED,
+	doc_id UNINDEXED,
+	namespace UNINDEXED,
+	heading,
+	text
+);
+`,
+	},
 }
 
 func (db *DB) migrate() error {

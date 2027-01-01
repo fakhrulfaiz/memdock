@@ -322,10 +322,79 @@
     }
   });
 
+  async function loadKBDocs() {
+    const data = await api(`/v1/kb/documents?namespace=${encodeURIComponent(ns())}&limit=100`);
+    const list = data.documents || [];
+    $("kb-doc-list").innerHTML = list.length
+      ? list.map((d) => `
+        <div class="item">
+          <div class="item-head">
+            <div class="item-meta">
+              <span class="pill">${esc(d.mime_type)}</span>
+              <span>${d.chunk_count} chunks</span>
+            </div>
+            <button class="btn danger small" data-del-kb="${esc(d.id)}">Remove</button>
+          </div>
+          <div class="item-body">${esc(d.source_path)}</div>
+        </div>`).join("")
+      : `<div class="muted">No Knowledge Base files indexed yet.</div>`;
+
+    document.querySelectorAll("[data-del-kb]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/v1/kb/documents/${encodeURIComponent(btn.dataset.delKb)}`, { method: "DELETE" });
+          showToast("Document removed");
+          loadKBDocs();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
+  }
+
+  $("kb-index-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const st = await api("/v1/kb/index", {
+        method: "POST",
+        body: JSON.stringify({ namespace: ns(), path: $("kb-path").value.trim() }),
+      });
+      showToast(`Indexed ${st.indexed} files (${st.chunks} chunks, ${st.unchanged} unchanged)`);
+      loadKBDocs();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $("kb-search-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const data = await api("/v1/kb/search", {
+        method: "POST",
+        body: JSON.stringify({ namespace: ns(), query: $("kb-query").value, limit: 15 }),
+      });
+      const hits = data.hits || [];
+      $("kb-hits").innerHTML = hits.length
+        ? hits.map((h) => `
+          <div class="item">
+            <div class="item-meta">
+              <span class="pill">${esc(h.heading || "root")}</span>
+              <span>score=${h.score.toFixed(3)}</span>
+              <span>${esc(h.source_path)}</span>
+            </div>
+            <div class="item-body" style="margin-top:6px">${esc(h.text)}</div>
+          </div>`).join("")
+        : `<div class="muted">No matching chunks.</div>`;
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
   async function refreshActive() {
     try {
       await Promise.all([loadStatus(), loadMemories(), loadBlocks(), loadAudit()]);
       if (activeTab === "graph") await loadGraph();
+      if (activeTab === "kb") await loadKBDocs();
     } catch (err) {
       showToast(err.message, true);
     }

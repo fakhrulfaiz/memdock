@@ -31,5 +31,11 @@ type Store interface {
 	QueryGraph(ctx context.Context, namespace string, asOf *time.Time) ([]Entity, []Edge, error)
 	FindEntitiesByQuery(ctx context.Context, namespace, query string, limit int) ([]Entity, error)
 
+	// Knowledge Base (strictly separated from Memory)
+	UpsertKBDocument(ctx context.Context, doc KBDocument, chunks []KBChunk) (KBDocument, bool, error)
+	ListKBDocuments(ctx context.Context, namespace string, limit int) ([]KBDocument, error)
+	DeleteKBDocument(ctx context.Context, id string) error
+	SearchKB(ctx context.Context, namespace, ftsQuery string, limit int) ([]KBSearchHit, error)
+
 	Close() error
 }
