@@ -490,8 +490,17 @@
     for (const m of pgHistory) {
       if (m.role === "assistant") {
         const t = pgTurnTraces[turnIdx];
+        const chips = [];
+        if (t && t.auto_recalled && t.auto_recalled.length) {
+          chips.push(`<span class="tool-chip">auto-recalled ${t.auto_recalled.length} memories</span>`);
+        }
         if (t && t.trace && t.trace.length) {
-          html += `<div class="turn-tools">${t.trace.map((ev) => `<span class="tool-chip">${esc(summarizeToolEvent(ev))} · ${ev.duration_ms}ms</span>`).join("")}</div>`;
+          for (const ev of t.trace) {
+            chips.push(`<span class="tool-chip">${esc(summarizeToolEvent(ev))} · ${ev.duration_ms}ms</span>`);
+          }
+        }
+        if (chips.length) {
+          html += `<div class="turn-tools">${chips.join("")}</div>`;
         }
         turnIdx++;
       }
@@ -508,9 +517,13 @@
     }
     const latest = pgTurnTraces[pgTurnTraces.length - 1];
     const blocks = latest.blocks_injected || [];
+    const autoRec = latest.auto_recalled || [];
     let html = "";
     if (blocks.length) {
       html += `<div class="item"><div class="item-meta"><span class="pill">Working Blocks Injected (${blocks.length})</span></div><div class="item-body" style="margin-top:4px">${blocks.map((b) => `<strong>${esc(b.label)}</strong>: ${esc(b.content)}`).join("<br>")}</div></div>`;
+    }
+    if (autoRec.length) {
+      html += `<div class="item"><div class="item-meta"><span class="pill">Auto-Recalled (${autoRec.length})</span></div><div class="item-body" style="margin-top:4px;font-size:12.5px">${autoRec.map((r) => `• ${esc(r.memory.content)} <span class="muted">(${r.score.final_score.toFixed(4)})</span>`).join("<br>")}</div></div>`;
     }
     for (let i = pgTurnTraces.length - 1; i >= 0; i--) {
       const turn = pgTurnTraces[i];
@@ -565,6 +578,7 @@
           base_url: $("pg-url").value.trim(),
           model: $("pg-model").value.trim(),
           api_key: $("pg-key").value.trim(),
+          auto_recall: $("pg-auto-recall").checked,
         }),
       });
       pgTurnTraces.push(res);

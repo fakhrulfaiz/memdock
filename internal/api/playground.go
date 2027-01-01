@@ -15,8 +15,9 @@ func (s *server) handlePlaygroundChat(w http.ResponseWriter, r *http.Request) {
 		Messages  []llm.ChatMessage `json:"messages"`
 		Provider  string            `json:"provider"` // "" (server default) | openai | ollama
 		BaseURL   string            `json:"base_url"`
-		Model     string            `json:"model"`
-		APIKey    string            `json:"api_key"`
+		Model      string `json:"model"`
+		APIKey     string `json:"api_key"`
+		AutoRecall bool   `json:"auto_recall"`
 	}
 	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -46,7 +47,9 @@ func (s *server) handlePlaygroundChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	agent := playground.NewAgent(s.store, s.engine, s.opts.Worker, s.opts.Embedder)
-	res, err := agent.Run(r.Context(), client, domain.Scope{Namespace: req.Namespace}, req.Messages)
+	res, err := agent.Run(r.Context(), client, domain.Scope{Namespace: req.Namespace}, req.Messages, playground.RunOptions{
+		AutoRecall: req.AutoRecall,
+	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return

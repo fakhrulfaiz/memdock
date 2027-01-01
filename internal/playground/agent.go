@@ -31,7 +31,13 @@ type TraceEvent struct {
 type RunResult struct {
 	Reply          string                `json:"reply"`
 	BlocksInjected []domain.WorkingBlock `json:"blocks_injected"`
+	AutoRecalled   []domain.RecallResult `json:"auto_recalled,omitempty"`
 	Trace          []TraceEvent          `json:"trace"`
+}
+
+// RunOptions configures a single Playground turn.
+type RunOptions struct {
+	AutoRecall bool
 }
 
 // Agent runs a multi-step tool-calling loop wired directly to memdock's Store, Retrieval Engine, and KB.
@@ -48,8 +54,12 @@ func NewAgent(store domain.Store, engine *retrieval.Engine, worker *pipeline.Wor
 }
 
 // Run executes one user turn (with conversation history), automatically injecting Working Blocks
-// and executing memdock tool calls until the LLM produces a final response.
-func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Scope, history []llm.ChatMessage) (RunResult, error) {
+// (and optional AutoRecall hits) and executing memdock tool calls until the LLM produces a final response.
+func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Scope, history []llm.ChatMessage, opts ...RunOptions) (RunResult, error) {
+	var opt RunOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	scope = scope.Normalize()
 	blocks, err := a.store.ListBlocks(ctx, scope)
 	if err != nil {
@@ -59,18 +69,41 @@ func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Sco
 		blocks = []domain.WorkingBlock{}
 	}
 
+	var autoRecalled []domain.RecallResult
+	if opt.AutoRecall && len(history) > 0 {
+		for i := len(history) - 1; i >= 0; i-- {
+			if history[i].Role == "user" && strings.TrimSpace(history[i].Content) != "" {
+				if hits, err := a.engine.Recall(ctx, domain.RecallQuery{
+					Query:     history[i].Content,
+					Scope:     scope,
+					Limit:     5,
+					Reinforce: true,
+				}); err == nil {
+					autoRecalled = hits
+				}
+				break
+			}
+		}
+	}
+
 	var sys strings.Builder
 	sys.WriteString("You are a helpful AI assistant connected to memdock, a persistent memory and knowledge engine.\n")
 	sys.WriteString("Guidelines:\n")
 	sys.WriteString("- Reply naturally and concisely. NEVER mention internal memory IDs (like mem_... or edg_...) or tool names in your reply to the user.\n")
-	sys.WriteString("- Call `recall` before answering questions about past facts, people, projects, or preferences.\n")
+	sys.WriteString("- Call `recall` if you need more past facts, people, projects, or preferences beyond what is already provided.\n")
 	sys.WriteString("- Call `kb_search` when the user asks about local indexed documentation or code.\n")
-	sys.WriteString("- When the user shares a lasting preference, decision, or update, first check existing memories with `recall`, then call `remember` (passing `supersedes_id` if replacing an older memory) and `graph_link` for entity relationships.\n")
+	sys.WriteString("- When the user shares a lasting preference, decision, or update, call `remember` (passing `supersedes_id` if replacing an older memory) and `graph_link` for entity relationships.\n")
 	sys.WriteString("- Use `block_set` to update pinned working blocks like `user_profile` or `project_rules`.\n")
 	if len(blocks) > 0 {
 		sys.WriteString("\nPINNED WORKING BLOCKS:\n")
 		for _, b := range blocks {
 			fmt.Fprintf(&sys, "[%s] (v%d): %s\n", b.Label, b.Version, b.Content)
+		}
+	}
+	if len(autoRecalled) > 0 {
+		sys.WriteString("\nAUTO-RECALLED MEMORIES (relevant to this message):\n")
+		for _, r := range autoRecalled {
+			fmt.Fprintf(&sys, "- [%s] (%s) %s\n", r.Memory.ID, r.Memory.Type, r.Memory.Content)
 		}
 	}
 
@@ -84,7 +117,7 @@ func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Sco
 	for step := 0; step < maxToolSteps; step++ {
 		reply, err := client.ChatWithTools(ctx, msgs, tools)
 		if err != nil {
-			return RunResult{BlocksInjected: blocks, Trace: trace}, err
+			return RunResult{BlocksInjected: blocks, AutoRecalled: autoRecalled, Trace: trace}, err
 		}
 		msgs = append(msgs, reply)
 
@@ -95,6 +128,7 @@ func (a *Agent) Run(ctx context.Context, client llm.ToolClient, scope domain.Sco
 			return RunResult{
 				Reply:          reply.Content,
 				BlocksInjected: blocks,
+				AutoRecalled:   autoRecalled,
 				Trace:          trace,
 			}, nil
 		}
