@@ -2,10 +2,10 @@
 
 Planned improvements and ecosystem integrations for v0.2+ (ordered roughly by impact).
 
-## 1. Native Framework Integrations (Python & TypeScript SDKs + Agent Dock)
-Make `memdock` a 1-line native memory provider in every major framework — without bloating the zero-dependency core SDKs:
+## 1. Framework Adapters & Optional Plugins (Python, TypeScript & Agent Dock)
+Make `memdock` an easy **opt-in** memory option in every major framework — without bloating the zero-dependency core SDKs:
 
-- **Agent Dock native memory provider:** Add `memdock` as an opt-in memory backend in Agent Dock's Harness tab (auto-wiring MCP + `instructions.md` + optional hooks).
+- **Agent Dock optional memory provider:** Add `memdock` as a selectable memory option in Agent Dock's Harness tab (auto-wiring MCP + `instructions.md` + optional hooks, alongside Agent Dock's default `memory.md`).
 - **LangGraph / Deep Agents (Python):** `MemdockStore` implementing LangGraph's `BaseStore` interface + drop-in toolset (`memdock.integrations.langgraph`).
 - **CrewAI (Python):** Custom `ExternalMemory` / storage adapter backed by `memdock` (`memdock.integrations.crewai`).
 - **Google ADK (Python & Go):** `MemoryService` adapter implementing ADK's `add_session_to_memory` / `search_memory` (`memdock.integrations.adk`).
